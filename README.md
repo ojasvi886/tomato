@@ -22,7 +22,7 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 ## Environment variables (planned)
 
-`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `OFFER_TIMEOUT_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_*`, and `RATE_LIMIT_*`. Exact values and defaults will be documented in `.env.example` and this table when the application is implemented. The evaluator webhook secret on the test deployment must be `whsec_aiopen_r2_test` and must not be committed.
+`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `OFFER_TIMEOUT_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_*`, and `RATE_LIMIT_*`. Exact values and defaults will be documented in `.env.example` and this table when the application is implemented. Put the evaluator-provided webhook secret in deployment environment configuration only; never commit its value.
 
 ## Required API
 

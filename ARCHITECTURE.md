@@ -90,7 +90,7 @@ Eval request: `{"riders":n,"restaurants":n,"customers":n,"near":{"lat":x,"lng":y
 
 Allowed normal transitions: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. The payment webhook is the only path from unpaid `PLACED` to `ACCEPTED`; restaurant cannot accept an unpaid order. Cancellation is allowed before payment/acceptance, and after that only through documented restaurant/admin policy before pickup; never allow cancellation after delivery. Every transition is transactional, authorized, and emits an outbox/order event. Repeating the same completed transition can return success idempotently; other illegal transitions return 409.
 
-Create order and idempotency row in one transaction. Same key + same normalized request returns original order; same key + different request returns 409. Verify webhook HMAC with constant-time comparison and a configured timestamp window. Dedupe by event id before changing state. Invalid signature, stale timestamp, duplicate event, unknown order, and amount mismatch must not accept the order. Set deploy secret to the required `whsec_aiopen_r2_test`; use an env var and never put it in git.
+Create order and idempotency row in one transaction. Same key + same normalized request returns original order; same key + different request returns 409. Verify webhook HMAC with constant-time comparison and a configured timestamp window. Dedupe by event id before changing state. Invalid signature, stale timestamp, duplicate event, unknown order, and amount mismatch must not accept the order. Set the evaluator-provided webhook secret in deployment environment configuration; never put its value in git.
 
 ## Async dispatch and race safety
 
