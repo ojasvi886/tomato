@@ -38,7 +38,7 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Local smoke checks passed: evaluator actor creation; order creation, idempotent replay and key-reuse conflict; valid payment webhook; transition to READY; order lookup; `/docs` (HTTP 200); forged payment rejected; payment replay rejected; unpaid order transition rejected. `mvn test` passes all 5 tests, including the dispatch capacity race test. The 200-order/100-rider simulator passes against the local Compose API and worker: 200 assigned and delivered, zero duplicate/capacity violations, no timeout.
+Local smoke checks passed: evaluator actor creation; order creation, idempotent replay and key-reuse conflict; valid payment webhook; transition to READY; order lookup; `/docs` (HTTP 200); forged payment rejected; payment replay rejected; unpaid order transition rejected. `mvn test` passes all 7 tests, including capacity contention, timeout-vs-accept, and no-rider retry coverage. The 200-order/100-rider simulator passes against the local Compose API and worker: 200 assigned and delivered, zero duplicate/capacity violations, no timeout.
 
 ## AI usage log
 

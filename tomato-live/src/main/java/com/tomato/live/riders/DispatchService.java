@@ -35,15 +35,20 @@ public class DispatchService {
     @Transactional
     public void dispatchDueJobs() {
         if (!workerEnabled) return;
+        expireOffers();
+        List<DispatchJob> jobs = jdbc.query("SELECT id, order_id, attempt FROM dispatch_jobs WHERE state IN ('PENDING','RETRY') "
+                + "AND next_attempt_at <= now() ORDER BY created_at LIMIT 20 FOR UPDATE SKIP LOCKED", (rs, row) ->
+                new DispatchJob(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class), rs.getInt("attempt")));
+        for (DispatchJob job : jobs) offerNext(job);
+    }
+
+    @Transactional
+    public void expireOffers() {
         jdbc.update("UPDATE dispatch_offers SET state='EXPIRED', responded_at=now() WHERE state='PENDING' AND expires_at <= now()");
         jdbc.update("UPDATE dispatch_jobs j SET state='RETRY', next_attempt_at=now() "
                 + "WHERE j.state='OFFERED' AND EXISTS (SELECT 1 FROM dispatch_offers o "
                 + "WHERE (o.order_id=j.order_id OR o.second_order_id=j.order_id) AND o.state='EXPIRED') AND NOT EXISTS "
                 + "(SELECT 1 FROM dispatch_offers p WHERE (p.order_id=j.order_id OR p.second_order_id=j.order_id) AND p.state='PENDING')");
-        List<DispatchJob> jobs = jdbc.query("SELECT id, order_id, attempt FROM dispatch_jobs WHERE state IN ('PENDING','RETRY') "
-                + "AND next_attempt_at <= now() ORDER BY created_at LIMIT 20 FOR UPDATE SKIP LOCKED", (rs, row) ->
-                new DispatchJob(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class), rs.getInt("attempt")));
-        for (DispatchJob job : jobs) offerNext(job);
     }
 
     private void offerNext(DispatchJob job) {

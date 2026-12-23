@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,7 +23,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.security.jwt-secret=integration-test-jwt-secret-32-bytes-minimum",
         "app.payment.webhook-secret=integration-test-payment-secret",
-        "dispatch.worker.enabled=false"
+        "dispatch.worker.enabled=true",
+        "dispatch.poll-interval-ms=60000"
 })
 class DispatchRaceTests {
     @Container
@@ -68,6 +70,83 @@ class DispatchRaceTests {
         assertEquals(1, accepted.get());
         assertEquals(1, jdbc.queryForObject("SELECT active_load FROM actors WHERE id=?", Integer.class, rider));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE assigned_rider_id=?", Integer.class, rider));
+    }
+
+    @Test
+    void offerTimeoutRacingAcceptanceHasExactlyOneConsistentOutcome() throws Exception {
+        UUID rider = UUID.randomUUID();
+        UUID restaurant = UUID.randomUUID();
+        UUID customer = UUID.randomUUID();
+        UUID order = UUID.randomUUID();
+        UUID offer = UUID.randomUUID();
+        insertActor(rider, "RIDER", 1, 0, 12.97, 77.59);
+        insertActor(restaurant, "RESTAURANT", 0, 0, 12.97, 77.59);
+        insertActor(customer, "CUSTOMER", 0, 0, null, null);
+        insertOrder(order, customer, restaurant);
+        jdbc.update("INSERT INTO dispatch_offers (id, order_id, rider_id, state, expires_at) "
+                + "VALUES (?, ?, ?, 'PENDING', now() + interval '150 milliseconds')", offer, order, rider);
+
+        var pool = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicReference<String> result = new AtomicReference<>();
+        var accept = pool.submit(() -> {
+            try {
+                start.await();
+                dispatch.accept(rider, offer);
+                result.set("ACCEPTED");
+            } catch (RuntimeException exception) {
+                result.set("REJECTED");
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(exception);
+            }
+        });
+        var timeout = pool.submit(() -> {
+            try {
+                start.await();
+                Thread.sleep(150);
+                dispatch.expireOffers();
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(exception);
+            }
+        });
+        start.countDown();
+        accept.get();
+        timeout.get();
+        pool.shutdown();
+
+        String state = jdbc.queryForObject("SELECT state FROM dispatch_offers WHERE id=?", String.class, offer);
+        int load = jdbc.queryForObject("SELECT active_load FROM actors WHERE id=?", Integer.class, rider);
+        UUID assigned = jdbc.queryForObject("SELECT assigned_rider_id FROM orders WHERE id=?", UUID.class, order);
+        assertTrue("ACCEPTED".equals(state) || "EXPIRED".equals(state));
+        if ("ACCEPTED".equals(state)) {
+            assertEquals("ACCEPTED", result.get());
+            assertEquals(1, load);
+            assertEquals(rider, assigned);
+        } else {
+            assertEquals(0, load);
+            assertEquals(null, assigned);
+        }
+    }
+
+    @Test
+    void dispatchJobRetriesWithBackoffWhenNoRiderIsEligible() {
+        UUID restaurant = UUID.randomUUID();
+        UUID customer = UUID.randomUUID();
+        UUID order = UUID.randomUUID();
+        UUID job = UUID.randomUUID();
+        insertActor(restaurant, "RESTAURANT", 0, 0, 12.97, 77.59);
+        insertActor(customer, "CUSTOMER", 0, 0, null, null);
+        insertOrder(order, customer, restaurant);
+        jdbc.update("INSERT INTO dispatch_jobs (id, order_id) VALUES (?, ?)", job, order);
+
+        dispatch.dispatchDueJobs();
+
+        assertEquals("RETRY", jdbc.queryForObject("SELECT state FROM dispatch_jobs WHERE id=?", String.class, job));
+        assertEquals(1, jdbc.queryForObject("SELECT attempt FROM dispatch_jobs WHERE id=?", Integer.class, job));
+        assertTrue(Boolean.TRUE.equals(jdbc.queryForObject("SELECT next_attempt_at > now() FROM dispatch_jobs WHERE id=?",
+                Boolean.class, job)));
     }
 
     private void acceptWhenStarted(CountDownLatch start, UUID rider, UUID offer, AtomicInteger accepted) {

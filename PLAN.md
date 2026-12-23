@@ -21,7 +21,7 @@ Build in vertical slices. Deploy a tiny image to OCI on Day 1 before spending ti
 
 1. Rider location persistence, GEO, 60-second online filtering, offer-list route, and configurable five-second ping throttling are implemented.
 2. Durable jobs, `SKIP LOCKED`, one-at-a-time offers, expiry, exponential retry, independent Compose worker, configurable radius, and deterministic distance/idle/local-cell-pressure ranking are implemented. Pressure uses a coarse 0.1-degree cell.
-3. Transactional acceptance and capacity reservation are implemented. A race test covers two orders competing for the rider's last capacity slot; execution is blocked here because Docker is unavailable. Timeout and duplicate-offer race scenarios are still not automated.
+3. Transactional acceptance and capacity reservation are implemented and verified with races for two orders competing for the rider's last capacity slot and offer timeout versus acceptance. Worker no-rider retry is covered.
 4. Conservative two-order batching is implemented for same-restaurant ready orders with destinations within 2 km and sufficient rider capacity. Single-order dispatch is used when batch conditions or capacity fail.
 5. Surge-aware ranking uses cell pressure, distance, idle time, and rider UUID tie-break; dispatch scores and no-rider reasons are logged.
 6. `tomato-live/scripts/simulate_dispatch.py` seeds 100 riders and 200 orders and reports assignments, deliveries, duplicate assignments, and timeout. Syntax compilation passed; full execution requires the API, worker, Redis, and PostgreSQL running.
