@@ -1,13 +1,207 @@
 package com.tomato.live;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
-@SpringBootTest
+@Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "app.eval-actors-enabled=true",
+        "app.security.jwt-secret=integration-test-jwt-secret-32-bytes-minimum",
+        "app.payment.webhook-secret=integration-test-payment-secret"
+})
 class TomatoLiveApplicationTests {
 
-	@Test
-	void contextLoads() {
-	}
+    private static final String WEBHOOK_SECRET = "integration-test-payment-secret";
 
+    @Container
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+    @DynamicPropertySource
+    static void databaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+    }
+
+    @LocalServerPort
+    private int port;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void createsActorsAndDocumentsEndpoints() throws Exception {
+        HttpResponse<String> actors = post("/api/eval/actors",
+                "{\"riders\":1,\"restaurants\":1,\"customers\":1,"
+                        + "\"near\":{\"lat\":12.97,\"lng\":77.59},\"rider_capacity\":2}", null, null);
+
+        assertEquals(201, actors.statusCode(), actors.body());
+        assertTrue(actors.body().contains("\"riders\":[{\"id\":"), actors.body());
+        assertTrue(actors.body().contains("\"restaurants\":[{\"id\":"), actors.body());
+        assertTrue(actors.body().contains("\"customers\":[{\"id\":"), actors.body());
+        assertTrue(actors.body().contains("\"capacity\":2"), actors.body());
+
+        HttpResponse<String> docs = get("/docs", null);
+        assertEquals(302, docs.statusCode());
+        assertTrue(docs.headers().firstValue("location").orElse("").contains("swagger-ui"));
+    }
+
+    @Test
+    void createsOrdersIdempotentlyAndRejectsKeyReuseWithDifferentPayload() throws Exception {
+        Actors actors = createActors();
+        String key = UUID.randomUUID().toString();
+        String payload = orderPayload(actors.restaurantId(), 1250);
+
+        HttpResponse<String> first = post("/api/orders", payload, actors.customerToken(), key);
+        HttpResponse<String> replay = post("/api/orders", payload, actors.customerToken(), key);
+        HttpResponse<String> changed = post("/api/orders", orderPayload(actors.restaurantId(), 1300),
+                actors.customerToken(), key);
+
+        assertEquals(201, first.statusCode(), first.body());
+        assertEquals(201, replay.statusCode(), replay.body());
+        assertEquals(orderId(first.body()), orderId(replay.body()));
+        assertTrue(first.body().contains("\"status\":\"PLACED\""), first.body());
+        assertTrue(first.body().contains("\"total\":1250"), first.body());
+        assertEquals(409, changed.statusCode(), changed.body());
+        assertTrue(changed.body().contains("IDEMPOTENCY_KEY_REUSED"), changed.body());
+    }
+
+    @Test
+    void paymentMustBeSignedAndIsProcessedOnceBeforeRestaurantCanMarkReady() throws Exception {
+        Actors actors = createActors();
+        String order = createOrder(actors, 2400);
+        String orderId = orderId(order);
+        String eventId = UUID.randomUUID().toString();
+        String payment = "{\"id\":\"" + eventId + "\",\"type\":\"payment.succeeded\","
+                + "\"data\":{\"order_id\":\"" + orderId + "\",\"amount\":2400}}";
+
+        HttpResponse<String> unpaidReady = updateStatus(orderId, "READY", actors.restaurantToken());
+        HttpResponse<String> forged = post("/api/payments/webhook", payment, null, null, "t=1,v1=00");
+        String signature = sign(payment);
+        HttpResponse<String> paid = post("/api/payments/webhook", payment, null, null, signature);
+        HttpResponse<String> replay = post("/api/payments/webhook", payment, null, null, signature);
+        HttpResponse<String> ready = updateStatus(orderId, "READY", actors.restaurantToken());
+        HttpResponse<String> fetched = get("/api/orders/" + orderId, actors.customerToken());
+
+        assertEquals(409, unpaidReady.statusCode(), unpaidReady.body());
+        assertEquals(401, forged.statusCode(), forged.body());
+        assertEquals(200, paid.statusCode(), paid.body());
+        assertTrue(paid.body().contains("\"status\":\"ACCEPTED\""), paid.body());
+        assertEquals(409, replay.statusCode(), replay.body());
+        assertTrue(replay.body().contains("PAYMENT_EVENT_REPLAYED"), replay.body());
+        assertEquals(200, ready.statusCode(), ready.body());
+        assertTrue(ready.body().contains("\"status\":\"READY\""), ready.body());
+        assertEquals(200, fetched.statusCode(), fetched.body());
+        assertTrue(fetched.body().contains("\"total\":2400"), fetched.body());
+    }
+
+    @Test
+    void protectedOrderRoutesRejectRequestsWithoutJwt() throws Exception {
+        HttpResponse<String> response = post("/api/orders", "{}", null, UUID.randomUUID().toString());
+
+        assertEquals(401, response.statusCode(), response.body());
+        assertTrue(response.body().contains("UNAUTHENTICATED"), response.body());
+    }
+
+    private Actors createActors() throws Exception {
+        HttpResponse<String> response = post("/api/eval/actors",
+                "{\"riders\":0,\"restaurants\":1,\"customers\":1,"
+                        + "\"near\":{\"lat\":12.97,\"lng\":77.59},\"rider_capacity\":2}", null, null);
+        assertEquals(201, response.statusCode(), response.body());
+        String[] restaurants = actorMatches(response.body(), "restaurants");
+        String[] customers = actorMatches(response.body(), "customers");
+        return new Actors(restaurants[0], restaurants[1], customers[0], customers[1]);
+    }
+
+    private String createOrder(Actors actors, long total) throws Exception {
+        HttpResponse<String> response = post("/api/orders", orderPayload(actors.restaurantId(), total),
+                actors.customerToken(), UUID.randomUUID().toString());
+        assertEquals(201, response.statusCode(), response.body());
+        return response.body();
+    }
+
+    private HttpResponse<String> updateStatus(String orderId, String status, String token) throws Exception {
+        return post("/api/orders/" + orderId + "/status", "{\"status\":\"" + status + "\"}", token, null);
+    }
+
+    private HttpResponse<String> get(String path, String token) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri(path)).GET();
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> post(String path, String body, String token, String idempotencyKey)
+            throws Exception {
+        return post(path, body, token, idempotencyKey, null);
+    }
+
+    private HttpResponse<String> post(
+            String path, String body, String token, String idempotencyKey, String signature) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri(path))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        if (idempotencyKey != null) {
+            request.header("Idempotency-Key", idempotencyKey);
+        }
+        if (signature != null) {
+            request.header("X-Signature", signature);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private URI uri(String path) {
+        return URI.create("http://localhost:" + port + path);
+    }
+
+    private String orderPayload(String restaurantId, long total) {
+        return "{\"restaurant_id\":\"" + restaurantId + "\",\"total\":" + total + "}";
+    }
+
+    private String orderId(String json) {
+        return json.replaceFirst("(?s).*?\\\"id\\\":\\\"([^\\\"]+)\\\".*", "$1");
+    }
+
+    private String[] actorMatches(String json, String key) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("\\\"" + key + "\\\":\\[(?:\\{\\\"id\\\":\\\"([^\\\"]+)\\\",\\\"token\\\":\\\"([^\\\"]+)\\\"})")
+                .matcher(json);
+        if (!matcher.find()) {
+            throw new AssertionError("Could not read " + key + " from response: " + json);
+        }
+        return new String[] {matcher.group(1), matcher.group(2)};
+    }
+
+    private String sign(String body) throws Exception {
+        String timestamp = Long.toString(Instant.now().getEpochSecond());
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(WEBHOOK_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        String digest = java.util.HexFormat.of().formatHex(
+                mac.doFinal((timestamp + "." + body).getBytes(StandardCharsets.UTF_8)));
+        return "t=" + timestamp + ",v1=" + digest;
+    }
+
+    private record Actors(String restaurantId, String restaurantToken, String customerId, String customerToken) {
+    }
 }
