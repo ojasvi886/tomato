@@ -4,7 +4,7 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. It has not yet been deployed to OCI. Dispatch, rider location, SSE, support, rate limiting, and bonus features remain for later implementation.
+Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 has started: riders can submit authenticated location updates, which persist the latest coordinates and timestamp and update the Redis GEO index. The offer-list route is present and currently returns an empty list until dispatch is implemented. Dispatch, SSE, support, rate limiting, and bonus features remain in progress. The service has not yet been deployed to OCI.
 
 ## Planned stack and local run
 

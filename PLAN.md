@@ -19,7 +19,7 @@ Build in vertical slices. Deploy a tiny image to OCI on Day 1 before spending ti
 
 ## Day 2 — Locations, dispatch, concurrency, bonus assignment
 
-1. Add 5-second rider pings, Redis GEO update, PostgreSQL timestamp persistence, 60-second offline detection and offer-list route.
+1. [In progress] Add rider location updates, Redis GEO update, PostgreSQL timestamp persistence, 60-second offline detection and offer-list route. The authenticated location endpoint and GEO/persistence updates are implemented; offline filtering and populated offers are pending dispatch.
 2. Add durable dispatch job/outbox and independent worker process; worker uses `SKIP LOCKED`, nearby candidates, radius, score, one rider offer at a time, 30-second expiry, next-rider retry, and backoff/no-rider reason.
 3. Implement accept as one database transaction with live-offer check, one-order winner constraint, and conditional rider capacity reservation. Add race tests for two acceptors, timeout-vs-accept, two orders for last capacity, and worker retry.
 4. Implement conservative two-order batch (same restaurant, nearby drop-offs, combined capacity, atomic offer/accept) with single-order fallback. Keep each order status/tracking individually visible.

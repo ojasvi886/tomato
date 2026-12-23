@@ -98,4 +98,10 @@ public class Actor {
     public boolean isEnabled() {
         return enabled;
     }
+
+    public void recordLocation(double latitude, double longitude, Instant seenAt) {
+        this.latitude = latitude;
+        this.longitude = longitude;
+        this.lastSeenAt = seenAt;
+    }
 }
