@@ -23,9 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class RiderController {
 
     private final RiderLocationService locationService;
+    private final DispatchService dispatchService;
 
-    public RiderController(RiderLocationService locationService) {
+    public RiderController(RiderLocationService locationService, DispatchService dispatchService) {
         this.locationService = locationService;
+        this.dispatchService = dispatchService;
     }
 
     @PostMapping("/location")
@@ -44,6 +46,19 @@ public class RiderController {
             throw new com.tomato.live.api.ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN",
                     "Rider token must match the path rider");
         }
-        return new OffersResponse(List.of());
+        return dispatchService.getOffers(riderId);
+    }
+
+    @PostMapping("/offers/{offerId}/accept")
+    @PreAuthorize("hasRole('RIDER')")
+    @ResponseStatus(HttpStatus.OK)
+    public java.util.Map<String, String> accept(@PathVariable UUID riderId, @PathVariable UUID offerId,
+            @AuthenticationPrincipal Jwt jwt) {
+        if (!riderId.equals(UUID.fromString(jwt.getSubject()))) {
+            throw new com.tomato.live.api.ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN",
+                    "Rider token must match the path rider");
+        }
+        dispatchService.accept(riderId, offerId);
+        return java.util.Map.of("status", "ACCEPTED");
     }
 }

@@ -19,9 +19,9 @@ Build in vertical slices. Deploy a tiny image to OCI on Day 1 before spending ti
 
 ## Day 2 — Locations, dispatch, concurrency, bonus assignment
 
-1. [In progress] Add rider location updates, Redis GEO update, PostgreSQL timestamp persistence, 60-second offline detection and offer-list route. The authenticated location endpoint and GEO/persistence updates are implemented; offline filtering and populated offers are pending dispatch.
-2. Add durable dispatch job/outbox and independent worker process; worker uses `SKIP LOCKED`, nearby candidates, radius, score, one rider offer at a time, 30-second expiry, next-rider retry, and backoff/no-rider reason.
-3. Implement accept as one database transaction with live-offer check, one-order winner constraint, and conditional rider capacity reservation. Add race tests for two acceptors, timeout-vs-accept, two orders for last capacity, and worker retry.
+1. [In progress] Add rider location updates, Redis GEO update, PostgreSQL timestamp persistence, 60-second offline detection and offer-list route. Location persistence, GEO, 60-second online filter, and offer-list route are implemented; five-second ping enforcement remains pending.
+2. [In progress] Add durable dispatch job/outbox and independent worker process; worker uses `SKIP LOCKED`, nearby candidates, radius, score, one rider offer at a time, 30-second expiry, next-rider retry, and backoff/no-rider reason. Durable jobs, `SKIP LOCKED`, one-at-a-time offers, expiry, and retry are implemented. Worker is currently scheduled within the API process; independent worker mode and restaurant-radius ranking remain pending.
+3. [In progress] Implement accept as one database transaction with live-offer check, one-order winner constraint, and conditional rider capacity reservation. Core transaction and conditional reservation are implemented; race tests for two acceptors, timeout-vs-accept, two orders for last capacity, and worker retry remain pending.
 4. Implement conservative two-order batch (same restaurant, nearby drop-offs, combined capacity, atomic offer/accept) with single-order fallback. Keep each order status/tracking individually visible.
 5. Add deterministic surge-aware ranking by local pressure, distance, idle time, and UUID tie-break; expose the chosen reason in logs.
 6. Build simulator: seed 100 moving riders, create 200 orders, progress payment/restaurant-ready, and report offers, delivered states, capacity violations and duplicate assignments. Run race suite and simulator locally.

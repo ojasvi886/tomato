@@ -98,6 +98,8 @@ public class OrderService {
             jdbcTemplate.update("INSERT INTO outbox_events (id, event_type, aggregate_id, payload) "
                             + "VALUES (?, 'OrderReady', ?, ?::jsonb)",
                     UUID.randomUUID(), order.getId(), payload);
+            jdbcTemplate.update("INSERT INTO dispatch_jobs (id, order_id) VALUES (?, ?) "
+                    + "ON CONFLICT (order_id) DO NOTHING", UUID.randomUUID(), order.getId());
         }
         return OrderResponse.from(orderRepository.save(order));
     }
