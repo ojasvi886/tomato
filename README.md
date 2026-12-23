@@ -4,7 +4,7 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 includes authenticated rider location updates, persisted coordinates/timestamps, Redis GEO indexing, durable dispatch jobs on READY, expiring offers, exponential retry after expiry/no eligible riders, radius filtering, deterministic distance/idle/pressure ranking, and transactional offer acceptance with capacity reservation. Compose runs the scheduler in its own worker container. Race tests, batch assignment, geo-cell pressure, and the simulator remain pending. SSE, support, rate limiting, and deployment are also pending.
+Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 includes authenticated rider location updates, persisted coordinates/timestamps, Redis GEO indexing, durable dispatch jobs on READY, expiring offers, exponential retry after expiry/no eligible riders, radius filtering, deterministic distance/idle/local-cell-pressure ranking, and transactional offer acceptance with capacity reservation. Compose runs the scheduler in its own worker container. Race tests, batch assignment, and the simulator remain pending. SSE, support, rate limiting, and deployment are also pending.
 
 ## Planned stack and local run
 

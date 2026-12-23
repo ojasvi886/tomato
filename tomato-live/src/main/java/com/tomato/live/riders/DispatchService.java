@@ -56,9 +56,15 @@ public class DispatchService {
         }
         double lat = restaurant.getFirst().latitude();
         double lng = restaurant.getFirst().longitude();
-        Integer ready = jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_jobs WHERE state IN ('PENDING','RETRY','OFFERED')", Integer.class);
+        Integer ready = jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_jobs j "
+                + "JOIN orders o ON o.id=j.order_id JOIN actors r ON r.id=o.restaurant_id "
+                + "WHERE j.state IN ('PENDING','RETRY','OFFERED') AND r.latitude IS NOT NULL "
+                + "AND floor(r.latitude * 10)=floor(? * 10) AND floor(r.longitude * 10)=floor(? * 10)",
+                Integer.class, lat, lng);
         Integer free = jdbc.queryForObject("SELECT COUNT(*) FROM actors WHERE role='RIDER' AND enabled "
-                + "AND last_seen_at >= now() - interval '60 seconds' AND active_load < capacity", Integer.class);
+                + "AND last_seen_at >= now() - interval '60 seconds' AND active_load < capacity "
+                + "AND floor(latitude * 10)=floor(? * 10) AND floor(longitude * 10)=floor(? * 10)",
+                Integer.class, lat, lng);
         double pressure = (free == null || free == 0) ? Double.POSITIVE_INFINITY : (double) ready / free;
         boolean surge = pressure >= surgeThreshold;
         List<Candidate> candidates = jdbc.query("SELECT a.id, a.latitude, a.longitude, a.last_seen_at, "
