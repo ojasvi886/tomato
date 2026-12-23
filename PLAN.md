@@ -19,13 +19,13 @@ Build in vertical slices. Deploy a tiny image to OCI on Day 1 before spending ti
 
 ## Day 2 — Locations, dispatch, concurrency, bonus assignment
 
-1. [In progress] Add rider location updates, Redis GEO update, PostgreSQL timestamp persistence, 60-second offline detection and offer-list route. Location persistence, GEO, 60-second online filtering, and offer-list route are implemented; five-second ping enforcement remains pending.
-2. [In progress] Add durable dispatch job/outbox and independent worker process; worker uses `SKIP LOCKED`, nearby candidates, radius, score, one rider offer at a time, 30-second expiry, next-rider retry, and backoff/no-rider reason. Durable jobs, `SKIP LOCKED`, one-at-a-time offers, expiry, exponential retry, independent Compose worker, configurable radius, and deterministic distance/idle/pressure ranking are implemented. Pressure uses a coarse 0.1-degree geographic cell; finer production tuning remains pending.
-3. [In progress] Implement accept as one database transaction with live-offer check, one-order winner constraint, and conditional rider capacity reservation. Core transaction and conditional reservation are implemented; race tests for two acceptors, timeout-vs-accept, two orders for last capacity, and worker retry remain pending.
-4. Implement conservative two-order batch (same restaurant, nearby drop-offs, combined capacity, atomic offer/accept) with single-order fallback. Keep each order status/tracking individually visible.
-5. Add deterministic surge-aware ranking by local pressure, distance, idle time, and UUID tie-break; expose the chosen reason in logs.
-6. Build simulator: seed 100 moving riders, create 200 orders, progress payment/restaurant-ready, and report offers, delivered states, capacity violations and duplicate assignments. Run race suite and simulator locally.
-7. Deploy the API and worker processes to OCI, check memory/health, then repeat actor creation, payment, ready-to-offer, accept, expired-offer, capacity, batch and surge scenarios on the public URL.
+1. Rider location persistence, GEO, 60-second online filtering, offer-list route, and configurable five-second ping throttling are implemented.
+2. Durable jobs, `SKIP LOCKED`, one-at-a-time offers, expiry, exponential retry, independent Compose worker, configurable radius, and deterministic distance/idle/local-cell-pressure ranking are implemented. Pressure uses a coarse 0.1-degree cell.
+3. Transactional acceptance and capacity reservation are implemented. A race test covers two orders competing for the rider's last capacity slot; execution is blocked here because Docker is unavailable. Timeout and duplicate-offer race scenarios are still not automated.
+4. Conservative two-order batching is implemented for same-restaurant ready orders with destinations within 2 km and sufficient rider capacity. Single-order dispatch is used when batch conditions or capacity fail.
+5. Surge-aware ranking uses cell pressure, distance, idle time, and rider UUID tie-break; dispatch scores and no-rider reasons are logged.
+6. `tomato-live/scripts/simulate_dispatch.py` seeds 100 riders and 200 orders and reports assignments, deliveries, duplicate assignments, and timeout. Syntax compilation passed; full execution requires the API, worker, Redis, and PostgreSQL running.
+7. OCI deployment and public URL verification remain pending because no OCI target is configured in the workspace.
 
 **Checkpoint/commit:** `feat: add rider locations and race-safe dispatch`; `feat: add batching and surge-aware assignment` after their specific tests pass.
 

@@ -45,6 +45,12 @@ public class FoodOrder {
     @Column(nullable = false)
     private long total;
 
+    @Column(name = "delivery_latitude")
+    private Double deliveryLatitude;
+
+    @Column(name = "delivery_longitude")
+    private Double deliveryLongitude;
+
     @Version
     private long version;
 
@@ -58,7 +64,7 @@ public class FoodOrder {
         // Required by JPA.
     }
 
-    public static FoodOrder placed(UUID customerId, UUID restaurantId, long total) {
+    public static FoodOrder placed(UUID customerId, UUID restaurantId, long total, Double deliveryLatitude, Double deliveryLongitude) {
         FoodOrder order = new FoodOrder();
         order.id = UUID.randomUUID();
         order.customerId = customerId;
@@ -66,6 +72,8 @@ public class FoodOrder {
         order.status = Status.PLACED;
         order.paymentStatus = PaymentStatus.PENDING;
         order.total = total;
+        order.deliveryLatitude = deliveryLatitude;
+        order.deliveryLongitude = deliveryLongitude;
         order.createdAt = Instant.now();
         order.updatedAt = order.createdAt;
         return order;
@@ -102,5 +110,7 @@ public class FoodOrder {
     public Status getStatus() { return status; }
     public PaymentStatus getPaymentStatus() { return paymentStatus; }
     public long getTotal() { return total; }
+    public Double getDeliveryLatitude() { return deliveryLatitude; }
+    public Double getDeliveryLongitude() { return deliveryLongitude; }
     public Instant getCreatedAt() { return createdAt; }
 }

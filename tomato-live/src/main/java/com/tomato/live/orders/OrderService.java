@@ -44,7 +44,12 @@ public class OrderService {
                     "Idempotency-Key must contain between 1 and 200 characters");
         }
 
-        String requestHash = hash(request.restaurantId() + ":" + request.total());
+        if ((request.deliveryLat() == null) != (request.deliveryLng() == null)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DELIVERY_LOCATION",
+                    "delivery_lat and delivery_lng must be supplied together");
+        }
+        String requestHash = hash(request.restaurantId() + ":" + request.total() + ":"
+                + request.deliveryLat() + ":" + request.deliveryLng());
         String lockKey = "order-create:" + customerId + ":" + idempotencyKey;
         jdbcTemplate.query("SELECT pg_advisory_xact_lock(hashtext(?))",
                 (ResultSetExtractor<Void>) resultSet -> {
@@ -66,7 +71,8 @@ public class OrderService {
         }
 
         FoodOrder order = orderRepository.saveAndFlush(
-                FoodOrder.placed(customerId, request.restaurantId(), request.total()));
+                FoodOrder.placed(customerId, request.restaurantId(), request.total(),
+                        request.deliveryLat(), request.deliveryLng()));
         idempotencyRepository.saveAndFlush(
                 IdempotencyRecord.create(customerId, idempotencyKey, requestHash, order.getId()));
         return OrderResponse.from(order);

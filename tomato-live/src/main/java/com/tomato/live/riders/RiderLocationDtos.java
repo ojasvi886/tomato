@@ -14,7 +14,8 @@ public final class RiderLocationDtos {
 
     public record LocationResponse(double lat, double lng, java.time.Instant timestamp) {}
 
-    public record OfferSummary(java.util.UUID offer_id, java.util.UUID order_id) {}
+    public record OfferSummary(java.util.UUID offer_id, java.util.UUID order_id,
+            @com.fasterxml.jackson.annotation.JsonProperty("second_order_id") java.util.UUID secondOrderId) {}
 
     public record OffersResponse(java.util.List<OfferSummary> offers) {}
 }

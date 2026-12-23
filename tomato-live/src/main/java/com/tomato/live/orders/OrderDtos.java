@@ -3,6 +3,8 @@ package com.tomato.live.orders;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.DecimalMax;
 import java.util.UUID;
 
 public final class OrderDtos {
@@ -12,7 +14,9 @@ public final class OrderDtos {
 
     public record CreateRequest(
             @JsonProperty("restaurant_id") @NotNull UUID restaurantId,
-            @Positive long total) {
+            @Positive long total,
+            @JsonProperty("delivery_lat") @DecimalMin("-90.0") @DecimalMax("90.0") Double deliveryLat,
+            @JsonProperty("delivery_lng") @DecimalMin("-180.0") @DecimalMax("180.0") Double deliveryLng) {
     }
 
     public record StatusRequest(@NotNull FoodOrder.Status status) {

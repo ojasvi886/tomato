@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Seed and exercise 200 paid orders with 100 moving riders against local Tomato Live."""
+
+import hashlib
+import hmac
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+BASE = os.environ.get("TOMATO_URL", "http://localhost:8080").rstrip("/")
+SECRET = os.environ.get("WEBHOOK_SECRET")
+LAT, LNG = 12.9716, 77.5946
+
+
+def request(method, path, body=None, token=None, headers=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(BASE + path, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as response:
+            return json.loads(response.read()) if response.status != 204 else {}
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"{method} {path}: HTTP {error.code}: {error.read().decode()}") from error
+
+
+def signed_payment(order_id, amount):
+    event = {"id": str(uuid.uuid4()), "type": "payment.succeeded",
+             "data": {"order_id": order_id, "amount": amount}}
+    raw = json.dumps(event, separators=(",", ":"))
+    timestamp = str(int(time.time()))
+    digest = hmac.new(SECRET.encode(), (timestamp + "." + raw).encode(), hashlib.sha256).hexdigest()
+    return request("POST", "/api/payments/webhook", event,
+                   headers={"X-Signature": f"t={timestamp},v1={digest}"})
+
+
+def main():
+    if not SECRET:
+        sys.exit("Set WEBHOOK_SECRET to the same local value used by the API")
+    actors = request("POST", "/api/eval/actors", {
+        "riders": 100, "restaurants": 1, "customers": 200,
+        "near": {"lat": LAT, "lng": LNG}, "rider_capacity": 2,
+    })
+    riders, restaurant, customers = actors["riders"], actors["restaurants"][0], actors["customers"]
+    for rider in riders:
+        request("POST", f"/api/riders/{rider['id']}/location", {"lat": LAT, "lng": LNG}, rider["token"])
+
+    orders = []
+    for index, customer in enumerate(customers):
+        amount = 1000 + index
+        created = request("POST", "/api/orders", {
+            "restaurant_id": restaurant["id"], "total": amount,
+            "delivery_lat": LAT + (index % 20) * 0.0005,
+            "delivery_lng": LNG + (index % 15) * 0.0005,
+        }, customer["token"], {"Idempotency-Key": str(uuid.uuid4())})
+        signed_payment(created["id"], amount)
+        request("POST", f"/api/orders/{created['id']}/status", {"status": "READY"}, restaurant["token"])
+        orders.append(created["id"])
+
+    delivered, assigned, violations = set(), set(), 0
+    deadline = time.monotonic() + 300
+    while len(delivered) < len(orders) and time.monotonic() < deadline:
+        for rider in riders:
+            offers = request("GET", f"/api/riders/{rider['id']}/offers", token=rider["token"])["offers"]
+            for offer in offers:
+                request("POST", f"/api/riders/{rider['id']}/offers/{offer['offer_id']}/accept", {}, rider["token"])
+                batch = [offer["order_id"]]
+                if offer.get("second_order_id"):
+                    batch.append(offer["second_order_id"])
+                for order_id in batch:
+                    if order_id in assigned:
+                        violations += 1
+                    assigned.add(order_id)
+                    request("POST", f"/api/orders/{order_id}/status", {"status": "PICKED_UP"}, rider["token"])
+                    request("POST", f"/api/orders/{order_id}/status", {"status": "DELIVERED"}, rider["token"])
+                    delivered.add(order_id)
+        time.sleep(0.25)
+
+    print(json.dumps({"orders_created": len(orders), "orders_assigned": len(assigned),
+                      "orders_delivered": len(delivered), "duplicate_assignments": violations,
+                      "timed_out": len(delivered) != len(orders)}, indent=2))
+    if len(delivered) != len(orders) or violations:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

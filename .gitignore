@@ -4,6 +4,8 @@
 
 # Maven build output
 **/target/
+**/__pycache__/
+*.pyc
 
 # IDE and operating system files
 .idea/
