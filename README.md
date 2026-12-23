@@ -4,7 +4,7 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 includes authenticated rider location updates with five-second throttling, persisted coordinates/timestamps, Redis GEO indexing, durable dispatch jobs on READY, expiring offers, exponential retry after expiry/no eligible riders, radius filtering, deterministic distance/idle/local-cell-pressure ranking, transactional capacity reservation, and conservative two-order batches when destinations are within 2 km. A capacity race test and a 200-order/100-rider simulator are included. The simulator requires the local API/worker and `WEBHOOK_SECRET`; run `python tomato-live/scripts/simulate_dispatch.py` from the repository root. OCI deployment remains unverified.
+Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 includes authenticated rider location updates with five-second throttling, persisted coordinates/timestamps, Redis GEO indexing, durable dispatch jobs on READY, expiring offers, exponential retry after expiry/no eligible riders, radius filtering, deterministic distance/idle/local-cell-pressure ranking, transactional capacity reservation, and conservative two-order batches when destinations are within 2 km. The capacity race test and 200-order/100-rider simulator pass locally. The simulator requires the local API/worker and `WEBHOOK_SECRET`; run `python tomato-live/scripts/simulate_dispatch.py` from the repository root. OCI deployment remains unverified because no OCI target is configured.
 
 ## Planned stack and local run
 
@@ -38,7 +38,7 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Local smoke checks passed: evaluator actor creation; order creation, idempotent replay and key-reuse conflict; valid payment webhook; transition to READY; order lookup; `/docs` (HTTP 200); forged payment rejected; payment replay rejected; unpaid order transition rejected. `mvn test-compile` succeeds. `mvn test` currently requires Docker for its Testcontainers PostgreSQL suites; Docker was unavailable in this environment, so the integration/race suite could not run here. The simulator script passes Python syntax compilation but has not been run against a live API.
+Local smoke checks passed: evaluator actor creation; order creation, idempotent replay and key-reuse conflict; valid payment webhook; transition to READY; order lookup; `/docs` (HTTP 200); forged payment rejected; payment replay rejected; unpaid order transition rejected. `mvn test` passes all 5 tests, including the dispatch capacity race test. The 200-order/100-rider simulator passes against the local Compose API and worker: 200 assigned and delivered, zero duplicate/capacity violations, no timeout.
 
 ## AI usage log
 

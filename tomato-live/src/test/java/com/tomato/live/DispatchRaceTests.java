@@ -19,7 +19,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @Testcontainers
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.security.jwt-secret=integration-test-jwt-secret-32-bytes-minimum",
         "app.payment.webhook-secret=integration-test-payment-secret",
         "dispatch.worker.enabled=false"

@@ -11,13 +11,13 @@ import urllib.error
 import urllib.request
 import uuid
 
-BASE = os.environ.get("TOMATO_URL", "http://localhost:8080").rstrip("/")
+BASE = os.environ.get("TOMATO_URL", "http://127.0.0.1:8080").rstrip("/")
 SECRET = os.environ.get("WEBHOOK_SECRET")
 LAT, LNG = 12.9716, 77.5946
 
 
 def request(method, path, body=None, token=None, headers=None):
-    data = None if body is None else json.dumps(body).encode()
+    data = None if body is None else json.dumps(body, separators=(",", ":")).encode()
     req = urllib.request.Request(BASE + path, data=data, method=method)
     req.add_header("Content-Type", "application/json")
     if token:
@@ -51,6 +51,7 @@ def main():
     riders, restaurant, customers = actors["riders"], actors["restaurants"][0], actors["customers"]
     for rider in riders:
         request("POST", f"/api/riders/{rider['id']}/location", {"lat": LAT, "lng": LNG}, rider["token"])
+    print("Seeded 100 riders and sent initial pings", flush=True)
 
     orders = []
     for index, customer in enumerate(customers):
@@ -63,8 +64,11 @@ def main():
         signed_payment(created["id"], amount)
         request("POST", f"/api/orders/{created['id']}/status", {"status": "READY"}, restaurant["token"])
         orders.append(created["id"])
+        if (index + 1) % 25 == 0:
+            print(f"Prepared {index + 1}/200 paid ready orders", flush=True)
 
-    delivered, assigned, violations = set(), set(), 0
+    target_orders = set(orders)
+    delivered, assigned, active_load, violations = set(), set(), {}, 0
     deadline = time.monotonic() + 300
     while len(delivered) < len(orders) and time.monotonic() < deadline:
         for rider in riders:
@@ -74,19 +78,27 @@ def main():
                 batch = [offer["order_id"]]
                 if offer.get("second_order_id"):
                     batch.append(offer["second_order_id"])
-                for order_id in batch:
-                    if order_id in assigned:
+                if any(order_id in target_orders for order_id in batch):
+                    rider_load = active_load.get(rider["id"], 0) + len(batch)
+                    if rider_load > rider["capacity"]:
                         violations += 1
-                    assigned.add(order_id)
+                    active_load[rider["id"]] = rider_load
+                for order_id in batch:
+                    if order_id in target_orders:
+                        if order_id in assigned:
+                            violations += 1
+                        assigned.add(order_id)
                     request("POST", f"/api/orders/{order_id}/status", {"status": "PICKED_UP"}, rider["token"])
                     request("POST", f"/api/orders/{order_id}/status", {"status": "DELIVERED"}, rider["token"])
-                    delivered.add(order_id)
+                    if order_id in target_orders:
+                        delivered.add(order_id)
+                active_load[rider["id"]] = max(0, active_load.get(rider["id"], 0) - len(batch))
         time.sleep(0.25)
 
     print(json.dumps({"orders_created": len(orders), "orders_assigned": len(assigned),
-                      "orders_delivered": len(delivered), "duplicate_assignments": violations,
-                      "timed_out": len(delivered) != len(orders)}, indent=2))
-    if len(delivered) != len(orders) or violations:
+                      "orders_delivered": len(delivered), "capacity_or_duplicate_violations": violations,
+                      "timed_out": len(delivered) != len(target_orders)}, indent=2))
+    if len(delivered) != len(target_orders) or violations:
         sys.exit(1)
 
 
