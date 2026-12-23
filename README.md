@@ -4,15 +4,16 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-Architecture and implementation plan finalized. Feature status, public URL, test results, and any remaining gaps must be updated here during implementation. A feature is marked complete only after it works on the live deployment.
+Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. It has not yet been deployed to OCI. Dispatch, rider location, SSE, support, rate limiting, and bonus features remain for later implementation.
 
 ## Planned stack and local run
 
 Java 25, Maven, PostgreSQL, Redis, Docker Compose. Once implementation files are added:
 
-1. Copy `.env.example` to `.env` and fill local-only development values.
-2. Start the Compose stack.
-3. Open `/docs` for OpenAPI. Health endpoint and test commands will be documented after the skeleton exists.
+1. Copy `.env.example` to `.env` and fill local-only development values. `.env` is ignored by Git.
+2. Run `docker compose up -d` from `tomato-live/` to start PostgreSQL and Redis.
+3. Set the `.env` values as environment variables in the IntelliJ run configuration, then start `TomatoLiveApplication` (or run `mvn spring-boot:run` after exporting those variables).
+4. Open `http://localhost:8080/docs` for OpenAPI.
 
 Never commit `.env`, private keys, real JWT secrets, or webhook signing secrets.
 
@@ -22,7 +23,7 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 ## Environment variables (planned)
 
-`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `OFFER_TIMEOUT_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_*`, and `RATE_LIMIT_*`. Exact values and defaults will be documented in `.env.example` and this table when the application is implemented. Put the evaluator-provided webhook secret in deployment environment configuration only; never commit its value.
+`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `OFFER_TIMEOUT_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_*`, and `RATE_LIMIT_*`. Exact values and defaults will be documented in `.env.example` an td thisable when the application is implemented. Put the evaluator-provided webhook secret in deployment environment configuration only; never commit its value.
 
 ## Required API
 
@@ -36,7 +37,9 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 ## Test logins and test results
 
-To be filled with disposable evaluator actor tokens and actual test commands/results after implementation. Do not publish long-lived credentials.
+No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
+
+Local smoke checks passed: evaluator actor creation; order creation, idempotent replay and key-reuse conflict; valid payment webhook; transition to READY; order lookup; `/docs` (HTTP 200); forged payment rejected; payment replay rejected; unpaid order transition rejected. These were manual HTTP checks, not automated integration tests. Automated race tests and the simulator are still pending.
 
 ## AI usage log
 

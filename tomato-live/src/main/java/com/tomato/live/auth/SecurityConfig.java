@@ -49,6 +49,7 @@ public class SecurityConfig {
                     if (evalActorsEnabled) {
                         authorize.requestMatchers(HttpMethod.POST, "/api/eval/actors").permitAll();
                     }
+                    authorize.requestMatchers(HttpMethod.POST, "/api/payments/webhook").permitAll();
                     authorize.requestMatchers("/api/**").authenticated();
                     authorize.anyRequest().permitAll();
                 })

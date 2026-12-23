@@ -1,8 +1,8 @@
 # Build the Spring Boot application with the same Java major version used locally.
 FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /workspace
-COPY pom.xml .
-COPY src ./src
+COPY tomato-live/pom.xml ./pom.xml
+COPY tomato-live/src ./src
 RUN mvn -B -DskipTests package
 
 FROM eclipse-temurin:25-jre
