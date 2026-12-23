@@ -28,7 +28,7 @@ public class EvalActorsService {
                         request.near().lng(), Instant.now()))
                 .toList());
         List<Actor> restaurants = actorRepository.saveAll(java.util.stream.IntStream.range(0, request.restaurants())
-                .mapToObj(index -> Actor.restaurant())
+                .mapToObj(index -> Actor.restaurant(request.near().lat(), request.near().lng()))
                 .toList());
         List<Actor> customers = actorRepository.saveAll(java.util.stream.IntStream.range(0, request.customers())
                 .mapToObj(index -> Actor.customer())

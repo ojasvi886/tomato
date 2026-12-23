@@ -1,4 +1,40 @@
 services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment: &app-environment
+      DATABASE_URL: jdbc:postgresql://postgres:5432/tomato_live
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-tomato}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-tomato}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in tomato-live/.env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET in tomato-live/.env}
+      EVAL_ACTORS_ENABLED: ${EVAL_ACTORS_ENABLED:-false}
+      DISPATCH_WORKER_ENABLED: "false"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  dispatch-worker:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      <<: *app-environment
+      DISPATCH_WORKER_ENABLED: "true"
+    command: ["java", "-XX:MaxRAMPercentage=75", "-Dserver.port=8081", "-jar", "/app/app.jar", "--spring.main.web-application-type=none"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   postgres:
     image: postgres:17-alpine
     environment:

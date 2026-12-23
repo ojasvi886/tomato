@@ -56,8 +56,8 @@ public class Actor {
         return new Actor(CUSTOMER, 0, null, null, null);
     }
 
-    public static Actor restaurant() {
-        return new Actor(RESTAURANT, 0, null, null, null);
+    public static Actor restaurant(double latitude, double longitude) {
+        return new Actor(RESTAURANT, 0, latitude, longitude, null);
     }
 
     public static Actor rider(int capacity, double latitude, double longitude, Instant lastSeenAt) {

@@ -93,6 +93,15 @@ public class OrderService {
         } catch (IllegalStateException exception) {
             throw new ApiException(HttpStatus.CONFLICT, "ILLEGAL_ORDER_TRANSITION", exception.getMessage());
         }
+        if ((nextStatus == FoodOrder.Status.DELIVERED || nextStatus == FoodOrder.Status.CANCELLED)
+                && order.getAssignedRiderId() != null) {
+            int released = jdbcTemplate.update("UPDATE actors SET active_load=active_load-1 "
+                    + "WHERE id=? AND role='RIDER' AND active_load > 0", order.getAssignedRiderId());
+            if (released != 1) {
+                throw new ApiException(HttpStatus.CONFLICT, "RIDER_CAPACITY_INVALID",
+                        "Rider capacity reservation could not be released");
+            }
+        }
         if (nextStatus == FoodOrder.Status.READY) {
             String payload = "{\"order_id\":\"" + order.getId() + "\",\"status\":\"READY\"}";
             jdbcTemplate.update("INSERT INTO outbox_events (id, event_type, aggregate_id, payload) "

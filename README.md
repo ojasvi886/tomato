@@ -4,16 +4,15 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 now includes authenticated rider location updates, persisted coordinates/timestamps, Redis GEO indexing, durable dispatch jobs on READY, expiring rider offers, retry after expiry/no available riders, and transactional offer acceptance with capacity reservation. The worker currently runs as a scheduled task in the application process; independent worker packaging, geographic restaurant-to-rider radius scoring, race tests, batching, surge ranking, and the simulator remain pending. SSE, support, rate limiting, and deployment are also pending.
+Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 includes authenticated rider location updates, persisted coordinates/timestamps, Redis GEO indexing, durable dispatch jobs on READY, expiring offers, retry after expiry/no eligible riders, radius-filtered deterministic nearest-rider selection, and transactional offer acceptance with capacity reservation. Compose runs the scheduler in its own worker container. Race tests, batch assignment, surge-weighted ranking, and the simulator remain pending. SSE, support, rate limiting, and deployment are also pending.
 
 ## Planned stack and local run
 
 Java 25, Maven, PostgreSQL, Redis, Docker Compose. Once implementation files are added:
 
 1. Copy `.env.example` to `.env` and fill local-only development values. `.env` is ignored by Git.
-2. Run `docker compose up -d` from `tomato-live/` to start PostgreSQL and Redis.
-3. Set the `.env` values as environment variables in the IntelliJ run configuration, then start `TomatoLiveApplication` (or run `mvn spring-boot:run` after exporting those variables).
-4. Open `http://localhost:8080/docs` for OpenAPI.
+2. Run `docker compose up -d` from `tomato-live/` to start PostgreSQL, Redis, API, and a separate dispatch worker container.
+3. Open `http://localhost:8080/docs` for OpenAPI.
 
 Never commit `.env`, private keys, real JWT secrets, or webhook signing secrets.
 

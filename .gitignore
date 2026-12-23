@@ -1,0 +1,12 @@
+# Local credentials and environment configuration
+.env
+**/.env
+
+# Maven build output
+**/target/
+
+# IDE and operating system files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
