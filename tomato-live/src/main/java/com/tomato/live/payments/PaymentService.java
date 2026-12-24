@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import com.tomato.live.tracking.TrackingService;
 
 @Service
 public class PaymentService {
@@ -29,13 +30,15 @@ public class PaymentService {
     private final ObjectMapper objectMapper;
     private final byte[] webhookSecret;
     private final long timestampToleranceSeconds;
+    private final TrackingService tracking;
 
     public PaymentService(
             FoodOrderRepository orderRepository,
             JdbcTemplate jdbcTemplate,
             ObjectMapper objectMapper,
             @Value("${app.payment.webhook-secret}") String webhookSecret,
-            @Value("${app.payment.timestamp-tolerance-seconds:300}") long timestampToleranceSeconds) {
+            @Value("${app.payment.timestamp-tolerance-seconds:300}") long timestampToleranceSeconds,
+            TrackingService tracking) {
         if (webhookSecret == null || webhookSecret.isBlank()) {
             throw new IllegalStateException("Payment webhook secret must be configured");
         }
@@ -44,6 +47,7 @@ public class PaymentService {
         this.objectMapper = objectMapper;
         this.webhookSecret = webhookSecret.getBytes(StandardCharsets.UTF_8);
         this.timestampToleranceSeconds = timestampToleranceSeconds;
+        this.tracking = tracking;
     }
 
     @Transactional
@@ -89,6 +93,7 @@ public class PaymentService {
             throw new ApiException(HttpStatus.CONFLICT, "ORDER_NOT_PAYABLE", exception.getMessage());
         }
         orderRepository.save(order);
+        tracking.record(order.getId(), "status", java.util.Map.of("status", "ACCEPTED"));
 
         String payloadHash = sha256(rawBody);
         jdbcTemplate.update("INSERT INTO payment_events (id, event_id, order_id, payload_hash) VALUES (?, ?, ?, ?)",

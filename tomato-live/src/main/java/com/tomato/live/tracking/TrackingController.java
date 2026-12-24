@@ -1,0 +1,61 @@
+package com.tomato.live.tracking;
+
+import com.tomato.live.orders.FoodOrder;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+@RestController
+public class TrackingController {
+    private final TrackingService tracking;
+    public TrackingController(TrackingService tracking) { this.tracking = tracking; }
+
+    @GetMapping(path="/api/orders/{id}/track", produces=MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter track(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt,
+            @RequestHeader(name="Last-Event-ID", required=false) String lastEventId) {
+        UUID actor = UUID.fromString(jwt.getSubject());
+        FoodOrder order = tracking.authorize(id, actor, jwt.getClaimAsString("role"));
+        long cursor = parseCursor(lastEventId);
+        SseEmitter emitter = new SseEmitter(30L * 60 * 1000);
+        try {
+            var snapshot = new java.util.LinkedHashMap<String, Object>();
+            snapshot.put("order_id", id);
+            snapshot.put("status", order.getStatus().name());
+            snapshot.put("rider_assigned", order.getAssignedRiderId() != null);
+            long eta = tracking.etaSeconds(order);
+            if (eta >= 0) { snapshot.put("eta_seconds", eta); snapshot.put("eta_estimated", true); }
+            emitter.send(SseEmitter.event().name("snapshot").data(snapshot));
+        } catch (Exception e) { emitter.completeWithError(e); return emitter; }
+        final long[] last = {cursor};
+        CompletableFuture.runAsync(() -> {
+            try {
+                long heartbeatAt = System.currentTimeMillis();
+                while (!Thread.currentThread().isInterrupted()) {
+                    var events = tracking.eventsAfter(id, last[0]);
+                    for (var event : events) {
+                        emitter.send(SseEmitter.event().id(Long.toString(event.id())).name(event.type()).data(event.payload()));
+                        last[0] = event.id();
+                    }
+                    if (System.currentTimeMillis() - heartbeatAt > 15000) {
+                        emitter.send(SseEmitter.event().comment("heartbeat"));
+                        heartbeatAt = System.currentTimeMillis();
+                    }
+                    Thread.sleep(1000);
+                }
+            } catch (Exception e) { emitter.complete(); }
+        });
+        return emitter;
+    }
+    private long parseCursor(String value) {
+        try { return value == null ? 0 : Math.max(0, Long.parseLong(value)); }
+        catch (NumberFormatException e) { return 0; }
+    }
+}

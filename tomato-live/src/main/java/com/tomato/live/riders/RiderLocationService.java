@@ -19,12 +19,15 @@ public class RiderLocationService {
     private final ActorRepository actorRepository;
     private final StringRedisTemplate redis;
     private final long pingIntervalSeconds;
+    private final com.tomato.live.tracking.TrackingService tracking;
 
     public RiderLocationService(ActorRepository actorRepository, StringRedisTemplate redis,
-            @org.springframework.beans.factory.annotation.Value("${rider.location-ping-seconds:5}") long pingIntervalSeconds) {
+            @org.springframework.beans.factory.annotation.Value("${rider.location-ping-seconds:5}") long pingIntervalSeconds,
+            com.tomato.live.tracking.TrackingService tracking) {
         this.actorRepository = actorRepository;
         this.redis = redis;
         this.pingIntervalSeconds = pingIntervalSeconds;
+        this.tracking = tracking;
     }
 
     @Transactional
@@ -47,6 +50,13 @@ public class RiderLocationService {
         rider.recordLocation(latitude, longitude, now);
         actorRepository.save(rider);
         redis.opsForGeo().add(RIDER_GEO_KEY, new Point(longitude, latitude), riderId.toString());
+        var assigned = actorRepository.findAssignedOrderIds(riderId);
+        for (UUID orderId : assigned) {
+            tracking.record(orderId, "location", java.util.Map.of("lat", latitude, "lng", longitude, "at", now.toString()));
+            var order = tracking.authorize(orderId, riderId, Actor.RIDER);
+            long eta = tracking.etaSeconds(order);
+            if (eta >= 0) tracking.record(orderId, "eta", java.util.Map.of("seconds", eta, "estimated", true));
+        }
         return new RiderLocationDtos.LocationResponse(latitude, longitude, now);
     }
 }

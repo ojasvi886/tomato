@@ -124,6 +124,8 @@ public class DispatchService {
     }
 
     private void retry(DispatchJob job) {
+        jdbc.update("INSERT INTO order_events(order_id,event_type,payload) VALUES (?, 'delay', '{\"category\":\"DISPATCH_WAITING\",\"reason\":\"No eligible online rider with capacity\"}'::jsonb)",
+                job.orderId());
         jdbc.update("UPDATE dispatch_jobs SET state='RETRY', attempt=attempt+1, "
                 + "next_attempt_at=now() + make_interval(secs => LEAST(60, 5 * power(2, LEAST(attempt, 4)))) "
                 + "WHERE id=?", job.id());

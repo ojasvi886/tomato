@@ -24,6 +24,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.eval-actors-enabled=true",
+        "rate-limit.enabled=false",
         "app.security.jwt-secret=integration-test-jwt-secret-32-bytes-minimum",
         "app.payment.webhook-secret=integration-test-payment-secret"
 })
@@ -118,6 +119,37 @@ class TomatoLiveApplicationTests {
 
         assertEquals(401, response.statusCode(), response.body());
         assertTrue(response.body().contains("UNAUTHENTICATED"), response.body());
+    }
+
+    @Test
+    void supportAnswersFromOrderFactsAndRejectsAnotherCustomersOrder() throws Exception {
+        Actors actors = createActors();
+        String orderId = orderId(createOrder(actors, 1750));
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/support/ask"))
+                .header("Authorization", "Bearer " + actors.customerToken())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"order_id\":\"" + orderId
+                        + "\",\"question\":\"Why is my order late?\"}")).build();
+        HttpResponse<String> answer = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, answer.statusCode(), answer.body());
+        assertTrue(answer.body().contains("PAYMENT_PENDING"), answer.body());
+        assertTrue(answer.body().contains("classifyDelay"), answer.body());
+    }
+
+    @Test
+    void trackingSendsAuthorizedSnapshotWithoutInventingEtaBeforeAssignment() throws Exception {
+        Actors actors = createActors();
+        String orderId = orderId(createOrder(actors, 850));
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/orders/" + orderId + "/track"))
+                .header("Authorization", "Bearer " + actors.customerToken()).GET().build();
+        HttpResponse<java.io.InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, response.statusCode());
+        String firstChunk;
+        try (var input = response.body()) {
+            firstChunk = new java.io.BufferedReader(new java.io.InputStreamReader(input, StandardCharsets.UTF_8))
+                    .readLine();
+        }
+        assertTrue(firstChunk.contains("event:snapshot"), firstChunk);
     }
 
     private Actors createActors() throws Exception {

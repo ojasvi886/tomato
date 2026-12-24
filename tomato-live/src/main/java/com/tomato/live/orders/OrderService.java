@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.tomato.live.tracking.TrackingService;
 
 @Service
 public class OrderService {
@@ -23,16 +24,18 @@ public class OrderService {
     private final IdempotencyRecordRepository idempotencyRepository;
     private final ActorRepository actorRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final TrackingService tracking;
 
     public OrderService(
             FoodOrderRepository orderRepository,
             IdempotencyRecordRepository idempotencyRepository,
             ActorRepository actorRepository,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate, TrackingService tracking) {
         this.orderRepository = orderRepository;
         this.idempotencyRepository = idempotencyRepository;
         this.actorRepository = actorRepository;
         this.jdbcTemplate = jdbcTemplate;
+        this.tracking = tracking;
     }
 
     @Transactional
@@ -116,6 +119,7 @@ public class OrderService {
             jdbcTemplate.update("INSERT INTO dispatch_jobs (id, order_id) VALUES (?, ?) "
                     + "ON CONFLICT (order_id) DO NOTHING", UUID.randomUUID(), order.getId());
         }
+        tracking.record(orderId, "status", java.util.Map.of("status", nextStatus.name()));
         return OrderResponse.from(orderRepository.save(order));
     }
 
