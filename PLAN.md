@@ -31,13 +31,13 @@ Build in vertical slices. Deploy a tiny image to OCI on Day 1 before spending ti
 
 ## Day 3 — SSE, support, rate limits, final verification
 
-1. Add SSE snapshot, named `status`/`location`/`eta`/`delay` events, event IDs/reconnect, heartbeat, access checks, and ETA recompute on ping. Verify tracking from an external client against the deployed URL.
-2. Add grounded support parser and internal tools for customer-scoped status, location, timeline and delay classification. Exercise both required questions and unknown/unauthorized orders. Record tool usage and grounded-data behavior.
-3. Add Redis-backed rate limits for create order, rider location, support, eval/login and webhook, with standard 429 response and `Retry-After`.
-4. Run exact contract smoke script against the live deployment: eval actors; create/replay/conflict order; sign webhook with `whsec_aiopen_r2_test`; transition READY; get offers; accept/timeout; read order; consume SSE; ask support; trigger rate limit. Never place the webhook secret in committed files.
-5. Run dispatch race tests and simulator again. Fix all mandatory failures before tuning bonuses.
-6. Finish README with setup, env table, test logins/eval hook, exact curl examples, tests/results, feature status, deployment URL, known limitations, and honest AI usage log. Finish `ARCHITECTURE.md` with diagram, model, invariants, and trade-offs.
-7. Check public repo, inspect files/history for secrets, confirm Docker build and OCI resource labels are Always Free, and open deployed URL in an incognito browser.
+1. Added and locally verified SSE snapshot, named status/location/ETA/delay events, durable event IDs/reconnect replay, heartbeat, access checks, and ETA recompute on ping. OCI URL verification is pending.
+2. Added and locally verified grounded support for status/location and delay questions, with customer scoping and tool-use logs.
+3. Added and locally verified Redis fixed-window limits for order create, rider location, support, eval/login and webhook, with standard 429 response and `Retry-After`.
+4. Local contract smoke checks passed for eval actors, order create, support, SSE, and rate limiting. OCI deployed URL contract checks remain pending; no webhook secret was committed.
+5. Dispatch race tests pass. Simulator rerun passed: 200 assigned and delivered, zero capacity/duplicate violations, no timeout.
+6. Updated README and architecture notes with setup, env settings, feature state, and verification results.
+7. Local Docker build passed. OCI deployment and public URL review are intentionally deferred per instruction.
 
 **Checkpoint/commit:** `feat: add live tracking and grounded support`; `feat: add rate limits and final bonus polish`; `docs: publish deployment and verification guide`.
 

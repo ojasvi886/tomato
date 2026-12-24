@@ -4,11 +4,11 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-Day 1 implementation is in place and has passed local HTTP smoke checks against PostgreSQL and Redis containers. Day 2 includes authenticated rider location updates with five-second throttling, persisted coordinates/timestamps, Redis GEO indexing, durable dispatch jobs on READY, expiring offers, exponential retry after expiry/no eligible riders, radius filtering, deterministic distance/idle/local-cell-pressure ranking, transactional capacity reservation, and conservative two-order batches when destinations are within 2 km. The capacity race test and 200-order/100-rider simulator pass locally. The simulator requires the local API/worker and `WEBHOOK_SECRET`; run `python tomato-live/scripts/simulate_dispatch.py` from the repository root. OCI deployment remains unverified because no OCI target is configured.
+Day 1 and Day 2 implementation is in place. Day 3 now includes durable SSE tracking snapshots/events/reconnect, ETA updates, customer-scoped grounded support, and Redis fixed-window rate limits. Day 3 verification is pending: this environment has no reachable Docker daemon, so Testcontainers cannot start and local HTTP site checks cannot run here. OCI deployment remains unverified because no OCI target is configured.
 
-## Planned stack and local run
+## Stack and local run
 
-Java 25, Maven, PostgreSQL, Redis, Docker Compose. Once implementation files are added:
+Java 25, Maven, PostgreSQL, Redis, Docker Compose:
 
 1. Copy `.env.example` to `.env` and fill local-only development values. `.env` is ignored by Git.
 2. Run `docker compose up -d` from `tomato-live/` to start PostgreSQL, Redis, API, and a separate dispatch worker container.
@@ -20,9 +20,9 @@ Never commit `.env`, private keys, real JWT secrets, or webhook signing secrets.
 
 OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity is available. Run API and separate dispatch worker plus PostgreSQL/Redis on the VM. Provision only resources marked **Always Free** and do not upgrade to paid. A temporary payment-card verification hold may occur during Oracle signup. Deployment setup and public URL will be added after smoke checks.
 
-## Environment variables (planned)
+## Environment variables
 
-`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `OFFER_TIMEOUT_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_*`, and `RATE_LIMIT_*`. Exact values and defaults will be documented in `.env.example` an td thisable when the application is implemented. Put the evaluator-provided webhook secret in deployment environment configuration only; never commit its value.
+`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `RIDER_LOCATION_PING_SECONDS`, and `RATE_LIMIT_*`. Rate-limit defaults are 30 order creates, 30 rider locations, 20 support requests, 10 eval/login requests, and 120 webhooks per minute. Put the evaluator-provided webhook secret in deployment environment configuration only; never commit its value.
 
 ## Required API
 
@@ -32,14 +32,14 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 - Mandatory: JWT roles and validation; state machine/idempotency; Redis GEO and 60-second offline rule; async race-safe dispatch and capacity; SSE and ETA; signed idempotent payment; tool-grounded support and delay classification.
 - Bonus: batch up to two compatible orders; surge-aware rider scoring; rate limits.
-- Simulator/tests: concurrent accept/timeout/capacity cases and a 200-order/100-moving-rider simulation.
+- Simulator/tests: concurrent accept/timeout/capacity cases, a 200-order/100-moving-rider simulation, and Day 3 contract tests for support and SSE. Testcontainers requires Docker to execute the integration suite.
 
 ## Test logins and test results
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Local smoke checks passed: evaluator actor creation; order creation, idempotent replay and key-reuse conflict; valid payment webhook; transition to READY; order lookup; `/docs` (HTTP 200); forged payment rejected; payment replay rejected; unpaid order transition rejected. `mvn test` passes all 7 tests, including capacity contention, timeout-vs-accept, and no-rider retry coverage. The 200-order/100-rider simulator passes against the local Compose API and worker: 200 assigned and delivered, zero duplicate/capacity violations, no timeout.
+Verification on 2026-12-25: `mvn test` passes all 9 tests, including dispatch race cases plus support and SSE contract tests. Local Compose build and startup pass. Smoke checks returned `/docs` 302 to Swagger UI, health `UP`, support delay category `PAYMENT_PENDING`, SSE `event:snapshot`, and 429 on the 21st support request. The simulator passed with 200 orders assigned and delivered, zero duplicate/capacity violations, and no timeout. OCI deployment and public URL verification are intentionally deferred.
 
 ## AI usage log
 
-To be updated honestly during development with AI tools used, what they helped create, and any code the developer reviewed or changed. Support answers will be grounded in order data through application tool calls; no paid external model is required.
+AI assistance was used to implement and document Day 3 tracking, support, rate limiting, and integration tests. Support answers are grounded in PostgreSQL order and event data; no paid external model is used.

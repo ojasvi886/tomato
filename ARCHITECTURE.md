@@ -109,6 +109,8 @@ Accept rider pings every five seconds. Validate latitude/longitude, update Redis
 
 After assignment, publish rider location/status events to order subscribers. SSE sends a snapshot at connect, then named `status`, `location`, `eta`, and `delay` events, heartbeats, and supports reconnect using event ids. On location ping, recompute ETA from haversine distance and configurable average speed; explicitly label as an estimate. Before assignment, say rider not assigned and omit numeric ETA.
 
+Tracking events are persisted in `order_events` with a monotonically increasing database ID per row. `Last-Event-ID` replays later rows on reconnect. The stream emits a snapshot immediately and polls for new durable events, so a process restart does not discard the replay history. ETA currently uses a conservative 25 km/h estimate and is omitted when rider coordinates are missing or stale.
+
 ## Bonus features (planned and required in this build)
 
 ### Batching: up to two orders on one route
@@ -122,6 +124,8 @@ Compute a transparent integer score from distance, rider idle time, and local re
 ### Rate limiting
 
 Use Redis-backed token bucket/fixed-window limits for login/eval, order creation, rider pings, support asks, and payment webhook. Make limits env-configurable and return 429 in standard error format with `Retry-After`. Exempt health/docs or use generous limits. Keep webhook idempotency independent of rate limiting.
+
+The current implementation uses Redis fixed one-minute windows keyed by the authenticated actor for bearer-token routes and source address for public eval/webhook routes. Defaults are 30 order creates per customer, 30 location pings per rider, 20 support asks per actor, 10 eval/login attempts per source, and 300 webhooks per source per minute. Configure with `RATE_LIMIT_ORDERS_PER_MINUTE`, `RATE_LIMIT_LOCATION_PER_MINUTE`, `RATE_LIMIT_SUPPORT_PER_MINUTE`, `RATE_LIMIT_EVAL_PER_MINUTE`, and `RATE_LIMIT_WEBHOOK_PER_MINUTE`.
 
 ## Grounded support / AI
 
