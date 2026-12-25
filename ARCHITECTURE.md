@@ -48,6 +48,7 @@ support          intent classification, grounded tool calls, delay classificatio
 - `users`: UUID, role, enabled flag; actor/profile tables for restaurants, customers, riders
 - `riders`: capacity, active load, online flag, latest location time; a rider may hold at most one active delivery slot per capacity unit
 - `orders`: UUID, customer, restaurant, status, total in integer minor units, payment state, assigned rider, timestamps, optional batch id
+- `order_items`: optional order lines with quantity and unit price in minor units; when supplied, line totals must equal the order total
 - `order_items`: order, name, quantity, unit price in minor units
 - `rider_locations`: latest sampled position, timestamp; Redis GEO remains the fast latest-position index
 - `dispatch_jobs`: order, next eligible time, attempt number, state; durable async queue records
@@ -88,15 +89,15 @@ Eval request: `{"riders":n,"restaurants":n,"customers":n,"near":{"lat":x,"lng":y
 
 ## Order lifecycle and payment
 
-Allowed normal transitions: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. The payment webhook is the only path from unpaid `PLACED` to `ACCEPTED`; restaurant cannot accept an unpaid order. Cancellation is allowed before payment/acceptance, and after that only through documented restaurant/admin policy before pickup; never allow cancellation after delivery. Every transition is transactional, authorized, and emits an outbox/order event. Repeating the same completed transition can return success idempotently; other illegal transitions return 409.
+Allowed normal transitions: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. The payment webhook is the only path from unpaid `PLACED` to `ACCEPTED`; restaurant cannot accept an unpaid order. A customer may cancel their own unpaid placed order; after payment/acceptance only restaurant/admin policy before pickup applies. Never allow cancellation after delivery. Every transition is transactional, authorized, and emits an order event; READY and payment acceptance also write outbox events. Repeating the same authorized completed transition returns success idempotently; other illegal transitions return 409.
 
-Create order and idempotency row in one transaction. Same key + same normalized request returns original order; same key + different request returns 409. Verify webhook HMAC with constant-time comparison and a configured timestamp window. Dedupe by event id before changing state. Invalid signature, stale timestamp, duplicate event, unknown order, and amount mismatch must not accept the order. Set the evaluator-provided webhook secret in deployment environment configuration; never put its value in git.
+Create order, optional item rows, and idempotency row in one transaction. When item rows are supplied their quantity-price sum must match total. Same key + same normalized request returns original order; same key + different normalized request returns 409. Verify webhook HMAC with constant-time comparison and a configured timestamp window. Dedupe by event id before changing state. Invalid signature, stale timestamp, duplicate event, unknown order, and amount mismatch must not accept the order. Set the evaluator-provided webhook secret in deployment environment configuration; never put its value in git.
 
 ## Async dispatch and race safety
 
-When order becomes `READY`, commit `OrderReady` outbox/dispatch job in the same transaction. A separate worker polls/claims due jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, so no in-request dispatch and multiple worker instances can share work safely. Worker operations are idempotent and recover after restart.
+When order becomes `READY`, commit `OrderReady` outbox/dispatch job in the same transaction. The worker consumes pending outbox rows with `FOR UPDATE SKIP LOCKED`, ensures the durable dispatch job exists, and marks handled events processed. It then polls/claims due jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, so no in-request dispatch and multiple worker instances can share work safely. Worker operations are idempotent and recover after restart.
 
-1. Query Redis GEO for nearby candidates, filter pings older than 60 seconds and riders without a free capacity slot; recheck candidates against PostgreSQL.
+1. Rebuild fresh Redis GEO members from PostgreSQL on worker cycles, remove stale members, query Redis GEO for nearby candidates, filter pings older than 60 seconds and riders without a free capacity slot; recheck candidates against PostgreSQL.
 2. Rank candidates by dispatch score and offer to one rider at a time, for 30 seconds. If no answer, expire that offer and try the next rider until radius/candidate limit is exhausted; then schedule retry with backoff and record no-rider delay reason.
 3. Rider accept and expiry lock/check the same offer/order rows. Acceptance conditionally changes pending/unexpired offer to accepted, claims the still-unassigned ready order, and increments rider active load only when `active_load < capacity`, all in one transaction. Any failed condition rolls back all writes.
 4. On pickup/delivery/cancel, decrement reserved load once. Unique constraints, row locks, conditional updates, and idempotency make retries safe.
@@ -115,7 +116,7 @@ Tracking events are persisted in `order_events` with a monotonically increasing 
 
 ### Batching: up to two orders on one route
 
-Implement conservative batching only for two READY orders from the same restaurant with nearby drop-offs, compatible timing, and a rider whose remaining capacity is at least the combined order load. Create a batch candidate with a simple route order (nearest-next by haversine distance), reserve both slots atomically, and issue one offer referencing the batch while each order remains individually addressable and trackable. Rider accept assigns both orders together or neither. If batch conditions fail, fall back to single-order dispatch. Never batch an already offered/assigned order.
+Implement conservative batching only for two READY orders from the same restaurant with nearby drop-offs, compatible timing, and a rider whose remaining capacity is at least the combined order load. Accepted batches are persisted in `delivery_batches`; the first stop is the drop-off closest to the restaurant. Reserve both slots atomically and issue one offer referencing the batch while each order remains individually addressable and trackable. Rider accept assigns both orders together or neither. If batch conditions fail, fall back to single-order dispatch. Never batch an already offered/assigned order.
 
 ### Surge-aware assignment
 
