@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
 
 @RestController
 @RequestMapping("/api/eval/actors")
@@ -23,6 +24,8 @@ public class EvalActorsController {
     }
 
     @PostMapping
+    @Operation(summary = "Create evaluator actors", description = "Unauthenticated fixture endpoint available only when "
+            + "EVAL_ACTORS_ENABLED=true. Request uses rider_capacity; rider responses expose capacity.")
     @ResponseStatus(HttpStatus.CREATED)
     public CreateResponse createActors(@Valid @RequestBody CreateRequest request) {
         return evalActorsService.createActors(request);

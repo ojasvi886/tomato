@@ -21,15 +21,20 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
 @RestController
 @RequestMapping("/api/support")
+@SecurityRequirement(name = "bearerAuth")
 public class SupportController {
     private final FoodOrderRepository orders;
     private final JdbcTemplate jdbc;
     public SupportController(FoodOrderRepository orders, JdbcTemplate jdbc) { this.orders = orders; this.jdbc = jdbc; }
 
     @PostMapping("/ask")
+    @Operation(summary = "Ask about an order", description = "Customer-scoped status/location and delay answers use order "
+            + "and event data. Admin may inspect any order. Response includes toolsUsed and evidence facts.")
     public SupportResponse ask(@Valid @RequestBody SupportRequest request, @AuthenticationPrincipal Jwt jwt) {
         UUID actor = UUID.fromString(jwt.getSubject());
         String role = jwt.getClaimAsString("role");

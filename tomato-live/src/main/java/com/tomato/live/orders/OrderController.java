@@ -16,9 +16,12 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
 @RestController
 @RequestMapping("/api/orders")
+@SecurityRequirement(name = "bearerAuth")
 public class OrderController {
 
     private final OrderService orderService;
@@ -28,6 +31,8 @@ public class OrderController {
     }
 
     @PostMapping
+    @Operation(summary = "Create an order", description = "Customer JWT required. Send Idempotency-Key to make retries "
+            + "safe. Optional item lines must add up to total; total is stored in minor currency units.")
     @ResponseStatus(HttpStatus.CREATED)
     public OrderResponse create(
             @AuthenticationPrincipal Jwt jwt,
@@ -37,6 +42,7 @@ public class OrderController {
     }
 
     @GetMapping("/{id}")
+    @Operation(summary = "Read an order", description = "Available to the customer, restaurant, assigned rider, or admin associated with the order.")
     public OrderResponse get(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID id) {
@@ -44,6 +50,8 @@ public class OrderController {
     }
 
     @PostMapping("/{id}/status")
+    @Operation(summary = "Advance an order", description = "Restaurant can mark an accepted order READY or cancel according "
+            + "to policy; assigned rider advances pickup and delivery. Invalid transitions return 409.")
     public OrderResponse updateStatus(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID id,

@@ -17,9 +17,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
 @RestController
 @RequestMapping("/api/riders/{riderId}")
+@SecurityRequirement(name = "bearerAuth")
 public class RiderController {
 
     private final RiderLocationService locationService;
@@ -31,6 +34,8 @@ public class RiderController {
     }
 
     @PostMapping("/location")
+    @Operation(summary = "Update rider location", description = "Rider JWT must match riderId. Coordinates are validated "
+            + "and pings are throttled by RIDER_LOCATION_PING_SECONDS.")
     @PreAuthorize("hasRole('RIDER')")
     @ResponseStatus(HttpStatus.OK)
     public LocationResponse updateLocation(@PathVariable UUID riderId, @Valid @RequestBody LocationRequest request,
@@ -40,6 +45,8 @@ public class RiderController {
     }
 
     @GetMapping("/offers")
+    @Operation(summary = "List active delivery offers", description = "Returns pending, unexpired offers assigned to this "
+            + "rider, including an optional second_order_id for a batch.")
     @PreAuthorize("hasRole('RIDER')")
     public OffersResponse offers(@PathVariable UUID riderId, @AuthenticationPrincipal Jwt jwt) {
         if (!riderId.equals(UUID.fromString(jwt.getSubject()))) {
@@ -50,6 +57,8 @@ public class RiderController {
     }
 
     @PostMapping("/offers/{offerId}/accept")
+    @Operation(summary = "Accept a delivery offer", description = "Atomically assigns the order or batch and reserves rider "
+            + "capacity. Expired or unavailable offers return 409.")
     @PreAuthorize("hasRole('RIDER')")
     @ResponseStatus(HttpStatus.OK)
     public java.util.Map<String, String> accept(@PathVariable UUID riderId, @PathVariable UUID offerId,
