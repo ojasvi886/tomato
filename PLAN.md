@@ -4,7 +4,7 @@
 
 The local backend implementation is complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. OCI provisioning, deployment, and checks against a public URL are deferred.
 
-The implementation is in [`tomato-live/`](tomato-live/). Run instructions and the dated verification record are in [`README.md`](README.md); design and API contracts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+The implementation is in [`tomato-live/`](tomato-live/). Run instructions and the verification record are in [`README.md`](README.md); design and API contracts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Completed work
 
@@ -20,7 +20,7 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 
 - Rider location ingestion, Redis GEO candidate index, five-second ping throttling, and a 60-second online cutoff.
 - Durable outbox and dispatch jobs, an independent worker process, sequential expiring offers, retries, capacity reservation, and race-safe acceptance.
-- Conservative same-restaurant batches of up to two orders and deterministic surge-aware candidate scoring.
+- Conservative same-restaurant batches of up to two orders created within ten minutes of each other, and deterministic surge-aware candidate scoring.
 - Dispatch race tests and `tomato-live/scripts/simulate_dispatch.py` for a 200-order / 100-rider simulation.
 
 ### Day 3 — Tracking, support, and rate limits
@@ -32,7 +32,7 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 
 ## Local verification record
 
-The README records local verification on 2026-12-25. The latest Maven run passed 20 tests, including HTTP ownership and transition checks, payment replay idempotency assertions, and deterministic surge tie-breaking. Earlier Compose, API smoke, and simulator results are also recorded there. Rerun local checks after subsequent code changes before relying on older results as current.
+The README records the latest local verification. Maven tests cover HTTP ownership and transition checks, payment replay idempotency, dispatch races and retries, batch timing/capacity, and deterministic surge tie-breaking. Earlier Compose, API smoke, and simulator results are also recorded there. Rerun local checks after subsequent code changes before relying on older results as current.
 
 ## Deferred work
 

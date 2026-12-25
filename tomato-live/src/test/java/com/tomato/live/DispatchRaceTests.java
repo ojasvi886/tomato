@@ -206,6 +206,46 @@ class DispatchRaceTests {
     }
 
     @Test
+    void expiredOfferCanBeRetriedWithTheSameRider() {
+        UUID rider = UUID.randomUUID(); UUID restaurant = UUID.randomUUID(); UUID customer = UUID.randomUUID();
+        UUID order = UUID.randomUUID(); UUID job = UUID.randomUUID();
+        insertActor(rider, "RIDER", 1, 0, 12.97, 77.59);
+        insertActor(restaurant, "RESTAURANT", 0, 0, 12.97, 77.59);
+        insertActor(customer, "CUSTOMER", 0, 0, null, null);
+        insertOrder(order, customer, restaurant);
+        jdbc.update("INSERT INTO dispatch_jobs (id,order_id,state,next_attempt_at) VALUES (?,?,'RETRY',now()-interval '1 minute')", job, order);
+        jdbc.update("INSERT INTO dispatch_offers (id,order_id,rider_id,state,expires_at) VALUES (?, ?, ?, 'PENDING', now()-interval '1 minute')",
+                UUID.randomUUID(), order, rider);
+
+        dispatch.dispatchDueJobs();
+
+        assertEquals(1, jdbc.queryForObject("SELECT attempt FROM dispatch_jobs WHERE id=?", Integer.class, job));
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_offers WHERE order_id=? AND rider_id=?",
+                Integer.class, order, rider));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_offers WHERE order_id=? AND rider_id=? AND state='PENDING'",
+                Integer.class, order, rider));
+    }
+
+    @Test
+    void ordersOutsideTheTenMinuteWindowAreNotBatched() {
+        UUID rider = UUID.randomUUID(); UUID restaurant = UUID.randomUUID(); UUID customer = UUID.randomUUID();
+        UUID first = UUID.randomUUID(); UUID second = UUID.randomUUID();
+        insertActor(rider, "RIDER", 2, 0, 12.97, 77.59);
+        insertActor(restaurant, "RESTAURANT", 0, 0, 12.97, 77.59);
+        insertActor(customer, "CUSTOMER", 0, 0, null, null);
+        insertOrder(first, customer, restaurant); insertOrder(second, customer, restaurant);
+        jdbc.update("UPDATE orders SET delivery_latitude=12.98,delivery_longitude=77.60 WHERE id IN (?,?)", first, second);
+        jdbc.update("UPDATE orders SET created_at=now()-interval '11 minutes' WHERE id=?", first);
+        jdbc.update("INSERT INTO dispatch_jobs(id,order_id) VALUES (?,?),(?,?)",
+                UUID.randomUUID(), first, UUID.randomUUID(), second);
+
+        dispatch.dispatchDueJobs();
+
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_offers WHERE order_id IN (?,?) AND second_order_id IS NOT NULL",
+                Integer.class, first, second));
+    }
+
+    @Test
     void equalSurgeScoresUseRiderUuidAsStableTieBreak() {
         UUID lowerRider = UUID.fromString("00000000-0000-0000-0000-000000000001");
         UUID higherRider = UUID.fromString("00000000-0000-0000-0000-000000000002");

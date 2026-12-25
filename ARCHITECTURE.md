@@ -88,7 +88,7 @@ Create order, optional item rows, and idempotency row in one transaction. When i
 When order becomes `READY`, commit `OrderReady` outbox/dispatch job in the same transaction. The worker consumes pending outbox rows with `FOR UPDATE SKIP LOCKED`, ensures the durable dispatch job exists, and marks handled events processed. It then polls/claims due jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, so no in-request dispatch and multiple worker instances can share work safely. Worker operations are idempotent and recover after restart.
 
 1. Rebuild fresh Redis GEO members from PostgreSQL on worker cycles, remove stale members, query Redis GEO for nearby candidates, filter pings older than 60 seconds and riders without a free capacity slot; recheck candidates against PostgreSQL.
-2. Rank candidates by dispatch score and offer to one rider at a time, for 30 seconds. If no answer, expire that offer and try the next rider until radius/candidate limit is exhausted; then schedule retry with backoff and record no-rider delay reason.
+2. Rank candidates by dispatch score and offer to one rider at a time, for 30 seconds. An unexpired pending offer blocks a duplicate offer to that rider; after expiry, the job can retry with backoff and reconsider riders who are eligible again. Record a no-rider delay reason when no candidate is eligible.
 3. Rider accept and expiry lock/check the same offer/order rows. Acceptance conditionally changes pending/unexpired offer to accepted, claims the still-unassigned ready order, and increments rider active load only when `active_load < capacity`, all in one transaction. Any failed condition rolls back all writes.
 4. On pickup/delivery/cancel, decrement reserved load once. Unique constraints, row locks, conditional updates, and idempotency make retries safe.
 
@@ -106,7 +106,7 @@ Tracking events are persisted in `order_events` with a monotonically increasing 
 
 ### Batching: up to two orders on one route
 
-Implement conservative batching only for two READY orders from the same restaurant with nearby drop-offs, compatible timing, and a rider whose remaining capacity is at least the combined order load. Accepted batches are persisted in `delivery_batches`; the first stop is the drop-off closest to the restaurant. Reserve both slots atomically and issue one offer referencing the batch while each order remains individually addressable and trackable. Rider accept assigns both orders together or neither. If batch conditions fail, fall back to single-order dispatch. Never batch an already offered/assigned order.
+Implement conservative batching only for two READY orders from the same restaurant, created no more than ten minutes apart, with nearby drop-offs and a rider whose remaining capacity is at least the combined order load. Accepted batches are persisted in `delivery_batches`; the first stop is the drop-off closest to the restaurant. Reserve both slots atomically and issue one offer referencing the batch while each order remains individually addressable and trackable. Rider accept assigns both orders together or neither. If batch conditions fail, fall back to single-order dispatch. Never batch an already offered/assigned order.
 
 ### Surge-aware assignment
 

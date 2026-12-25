@@ -96,6 +96,7 @@ public class DispatchService {
                 + "JOIN dispatch_jobs j ON j.order_id=o.id JOIN orders first_order ON first_order.id=? "
                 + "WHERE o.id<>first_order.id AND j.state IN ('PENDING','RETRY') AND o.status='READY' "
                 + "AND o.assigned_rider_id IS NULL AND o.restaurant_id=first_order.restaurant_id "
+                + "AND abs(extract(epoch FROM (o.created_at-first_order.created_at))) <= 600 "
                 + "AND o.delivery_latitude IS NOT NULL AND first_order.delivery_latitude IS NOT NULL "
                 + "AND (6371000 * 2 * asin(sqrt(power(sin(radians(o.delivery_latitude-first_order.delivery_latitude)/2),2) "
                 + "+ cos(radians(first_order.delivery_latitude))*cos(radians(o.delivery_latitude)) "
@@ -153,7 +154,8 @@ public class DispatchService {
                 + "COALESCE(a.last_assigned_at, a.created_at) AS idle_since FROM actors a "
                 + "WHERE a.role='RIDER' AND a.enabled AND a.last_seen_at >= now() - interval '60 seconds' "
                 + "AND a.active_load + ? <= a.capacity AND a.latitude IS NOT NULL AND a.id IN (" + marks + ") "
-                + "AND NOT EXISTS (SELECT 1 FROM dispatch_offers o WHERE (o.order_id=? OR o.second_order_id=?) AND o.rider_id=a.id)",
+                + "AND NOT EXISTS (SELECT 1 FROM dispatch_offers o WHERE (o.order_id=? OR o.second_order_id=?) "
+                + "AND o.rider_id=a.id AND o.state='PENDING' AND o.expires_at > now())",
                 (rs, row) -> new Candidate(rs.getObject("id", UUID.class), rs.getDouble("latitude"),
                         rs.getDouble("longitude"), rs.getTimestamp("idle_since").toInstant()),
                 candidateArgs(orderCount, ids, orderId));
