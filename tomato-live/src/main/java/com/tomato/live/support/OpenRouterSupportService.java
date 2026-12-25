@@ -37,7 +37,7 @@ public class OpenRouterSupportService {
         this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
 
-    public Optional<String> answer(String question, Map<String, Object> facts) {
+    public Optional<SupportAnswer> answer(String question, Map<String, Object> facts) {
         if (apiKey == null || apiKey.isBlank()) return Optional.empty();
         try {
             Map<String, Object> selection = Map.of("model", model,
@@ -62,16 +62,20 @@ public class OpenRouterSupportService {
                             Map.of("role", "assistant", "content", "", "tool_calls", List.of(call)),
                             Map.of("role", "tool", "tool_call_id", call.path("id").asText(), "content", mapper.writeValueAsString(toolResult))));
             String answer = post(response).at("/choices/0/message/content").asText("").trim();
-            return answer.isBlank() ? Optional.empty() : Optional.of(answer);
+            return answer.isBlank() ? Optional.empty() : Optional.of(new SupportAnswer(answer, name));
         } catch (Exception ignored) {
             return Optional.empty();
         }
     }
 
-    private JsonNode post(Map<String, Object> body) {
-        return client.post().uri("/chat/completions").header("Authorization", "Bearer " + apiKey)
+    public record SupportAnswer(String text, String toolName) {}
+
+    private JsonNode post(Map<String, Object> body) throws Exception {
+        String response = client.post().uri("/chat/completions").header("Authorization", "Bearer " + apiKey)
                 .header("HTTP-Referer", "http://localhost").header("X-Title", "Tomato Live Support")
-                .body(body).retrieve().body(JsonNode.class);
+                .header("Content-Type", "application/json").body(mapper.writeValueAsString(body))
+                .retrieve().body(String.class);
+        return response == null ? mapper.createObjectNode() : mapper.readTree(response);
     }
 
     private static Map<String, Object> tool(String name, String description) {

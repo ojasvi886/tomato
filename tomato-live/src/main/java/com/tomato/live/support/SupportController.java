@@ -97,10 +97,9 @@ public class SupportController {
         }
         var modelAnswer = openRouter.answer(request.question(), facts);
         if (modelAnswer.isPresent()) {
-            answer = modelAnswer.get();
+            answer = modelAnswer.get().text();
             tools.clear();
-            String selected = delay ? "get_delay_evidence" : locationQuestion ? "get_latest_rider_location" : "get_order_status";
-            tools.add(selected);
+            tools.add(modelAnswer.get().toolName());
         }
         tools.forEach(tool -> org.slf4j.LoggerFactory.getLogger(SupportController.class).info("support_tool={} order_id={}", tool, order.getId()));
         return new SupportResponse(answer, tools, facts);
