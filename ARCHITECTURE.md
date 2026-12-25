@@ -96,7 +96,7 @@ Correctness guarantees: at most one assigned rider per order; no rider can excee
 
 ## Location, presence, tracking, and ETA
 
-Accept rider pings every five seconds. Validate latitude/longitude, update Redis GEO and rider `last_seen_at` efficiently, and persist the latest location to PostgreSQL. Online means last ping is no more than 60 seconds old. The worker removes stale riders from Redis GEO; queries also enforce the 60-second database timestamp cutoff. Return last known position with timestamp, never treat stale location as live.
+Accept rider pings every five seconds. Validate latitude/longitude, update Redis GEO and rider `last_seen_at`, and persist the latest location to PostgreSQL. Online means last ping is no more than 60 seconds old. The location endpoint updates Redis GEO directly; the worker rebuilds the complete GEO index for recovery every `DISPATCH_GEO_REBUILD_INTERVAL_SECONDS` (60 seconds by default) and removes stale riders during that rebuild. Candidate queries also enforce the 60-second database timestamp cutoff, so stale Redis members cannot be assigned. Return last known position with timestamp, never treat stale location as live.
 
 After assignment, publish rider location/status events to order subscribers. SSE sends a snapshot at connect, then named `status`, `location`, `eta`, and `delay` events, heartbeats, and supports reconnect using event ids. On location ping, recompute ETA from haversine distance and configurable average speed; explicitly label as an estimate. Before assignment, say rider not assigned and omit numeric ETA.
 

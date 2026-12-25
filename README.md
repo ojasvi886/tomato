@@ -22,7 +22,7 @@ Target: OCI Always Free VM in India (Mumbai or Hyderabad home region), if free c
 
 ## Environment variables
 
-`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `RIDER_LOCATION_PING_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_PRESSURE_THRESHOLD`, `SURGE_WEIGHT`, and `RATE_LIMIT_*`. Rate-limit defaults are 30 order creates, 30 rider locations, 20 support requests, 10 eval requests, and 300 webhooks per minute. There is no login route. For local evaluator-hook testing, set `EVAL_ACTORS_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test` in the untracked `tomato-live/.env`. This is the brief's test signing key; keep it in local environment configuration only and never commit it. The committed `.env.example` uses placeholders.
+`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `DISPATCH_GEO_REBUILD_INTERVAL_SECONDS`, `RIDER_LOCATION_PING_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_PRESSURE_THRESHOLD`, `SURGE_WEIGHT`, and `RATE_LIMIT_*`. Rate-limit defaults are 30 order creates, 30 rider locations, 20 support requests, 10 eval requests, and 300 webhooks per minute. There is no login route. For local evaluator-hook testing, set `EVAL_ACTORS_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test` in the untracked `tomato-live/.env`. This is the brief's test signing key; keep it in local environment configuration only and never commit it. The committed `.env.example` uses placeholders.
 
 ## Required API
 
@@ -58,6 +58,8 @@ curl -X POST http://localhost:8080/api/eval/actors \
 
 Use the returned `customers[0].token`, `restaurants[0].token`, and `riders[0].token` as Bearer tokens for requests of the matching role. Rider objects expose `id`, `token`, and `capacity`; restaurant/customer objects expose `id` and `token`. These credentials are generated for the local database and should not be saved in the repository. Set `EVAL_ACTORS_ENABLED=false` when the hook is not needed.
 
+To get a short-lived admin token for a local walkthrough, run `python scripts/create_local_admin_token.py` from `tomato-live/`. The script signs a one-hour admin JWT using the local `.env` secret and prints it to the terminal; it adds no admin-creation API route. Keep the token private and do not commit it.
+
 ## Implemented feature coverage
 
 - Mandatory: JWT roles and validation; state machine/idempotency; Redis GEO and 60-second offline rule; async race-safe dispatch and capacity; SSE and ETA; signed idempotent payment; grounded support responses and delay classification.
@@ -68,7 +70,7 @@ Use the returned `customers[0].token`, `restaurants[0].token`, and `riders[0].to
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Local verification on 2026-12-25: `mvn test` passed 22 tests with no failures or errors. Coverage includes dispatch races and expired-offer retries, duplicate outbox delivery, GEO recovery, batch timing/completion/capacity, deterministic UUID tie-breaking for equal surge scores, item total validation, customer/restaurant ownership and invalid transitions, cancellation and idempotent transitions, duplicate payment-event replay without duplicate records, support ownership and location freshness, SSE snapshot/replay/heartbeat, and 429 responses. The rebuilt Compose stack reported health `UP`; the 200-order/100-rider simulator completed with all 200 orders assigned and delivered, zero duplicate-assignment/capacity violations, and no timeout. The simulator refreshes rider locations during long runs to honor the 60-second online cutoff. OCI deployment and public URL verification remain deferred.
+Local verification on 2026-12-25: `mvn test` passed 22 tests with no failures or errors. Coverage includes dispatch races and expired-offer retries, duplicate outbox delivery, GEO recovery, batch timing/completion/capacity, deterministic UUID tie-breaking for equal surge scores, item total validation, customer/restaurant ownership and invalid transitions, cancellation and idempotent transitions, duplicate payment-event replay without duplicate records, support ownership and location freshness, SSE snapshot/replay/heartbeat, and 429 responses. The rebuilt Compose stack reported health `UP`. The timed 300-order/100-rider simulator completed in 44.67 seconds: all 300 orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. `SIM_ORDERS` and `SIM_RIDERS` configure the workload; rider heartbeats remain active during dispatch and respect the five-second throttle. OCI deployment and public URL verification remain deferred.
 
 ## AI usage log and support implementation
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seed and exercise 200 paid orders with 100 moving riders against local Tomato Live."""
+"""Seed and exercise paid orders with moving riders against local Tomato Live."""
 
 import hashlib
 import hmac
@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 BASE = os.environ.get("TOMATO_URL", "http://127.0.0.1:8080").rstrip("/")
 SECRET = os.environ.get("WEBHOOK_SECRET")
 LAT, LNG = 12.9716, 77.5946
+ORDER_COUNT = int(os.environ.get("SIM_ORDERS", "200"))
+RIDER_COUNT = int(os.environ.get("SIM_RIDERS", "100"))
 
 
 def request(method, path, body=None, token=None, headers=None):
@@ -44,16 +46,19 @@ def signed_payment(order_id, amount):
 
 
 def main():
+    run_started = time.monotonic()
     if not SECRET:
         sys.exit("Set WEBHOOK_SECRET to the same local value used by the API")
+    if ORDER_COUNT < 1 or RIDER_COUNT < 1:
+        sys.exit("SIM_ORDERS and SIM_RIDERS must both be positive")
     actors = request("POST", "/api/eval/actors", {
-        "riders": 100, "restaurants": 1, "customers": 200,
+        "riders": RIDER_COUNT, "restaurants": 1, "customers": ORDER_COUNT,
         "near": {"lat": LAT, "lng": LNG}, "rider_capacity": 2,
     })
     riders, restaurant, customers = actors["riders"], actors["restaurants"][0], actors["customers"]
     for rider in riders:
         request("POST", f"/api/riders/{rider['id']}/location", {"lat": LAT, "lng": LNG}, rider["token"])
-    print("Seeded 100 riders and sent initial pings", flush=True)
+    print(f"Seeded {RIDER_COUNT} riders and sent initial pings", flush=True)
 
     stop_heartbeats = threading.Event()
 
@@ -66,7 +71,8 @@ def main():
                     try:
                         job.result()
                     except Exception as error:
-                        print(f"Rider keepalive failed: {error}", file=sys.stderr, flush=True)
+                        if "HTTP 429" not in str(error):
+                            print(f"Rider keepalive failed: {error}", file=sys.stderr, flush=True)
 
     heartbeat = threading.Thread(target=keep_riders_online, daemon=True)
     heartbeat.start()
@@ -82,15 +88,10 @@ def main():
         signed_payment(created["id"], amount)
         request("POST", f"/api/orders/{created['id']}/status", {"status": "READY"}, restaurant["token"])
         orders.append(created["id"])
-        if (index + 1) % 25 == 0:
-            print(f"Prepared {index + 1}/200 paid ready orders", flush=True)
+        if (index + 1) % 25 == 0 or index + 1 == ORDER_COUNT:
+            print(f"Prepared {index + 1}/{ORDER_COUNT} paid ready orders", flush=True)
 
-    # Keep the entire seeded rider pool online after the order-preparation phase.
-    # Without this refresh, the 60-second presence cutoff can expire riders while
-    # the 200 payment/order requests are being prepared.
-    for rider in riders:
-        request("POST", f"/api/riders/{rider['id']}/location", {"lat": LAT, "lng": LNG}, rider["token"])
-    print("Refreshed 100 rider locations before dispatch", flush=True)
+    print(f"Rider heartbeat continues for all {RIDER_COUNT} riders during dispatch", flush=True)
 
     target_orders = set(orders)
     delivered, assigned, active_load, violations = set(), set(), {}, 0
@@ -142,7 +143,8 @@ def main():
 
     print(json.dumps({"orders_created": len(orders), "orders_assigned": len(assigned),
                       "orders_delivered": len(delivered), "capacity_or_duplicate_violations": violations,
-                      "timed_out": len(delivered) != len(target_orders)}, indent=2))
+                      "timed_out": len(delivered) != len(target_orders),
+                      "elapsed_seconds": round(time.monotonic() - run_started, 2)}, indent=2))
     if len(delivered) != len(target_orders) or violations:
         stop_heartbeats.set()
         sys.exit(1)

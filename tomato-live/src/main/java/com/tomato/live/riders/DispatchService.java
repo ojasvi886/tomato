@@ -28,17 +28,21 @@ public class DispatchService {
     private final double radiusMeters;
     private final double surgeThreshold;
     private final double surgeWeight;
+    private final long geoRebuildIntervalSeconds;
     private final StringRedisTemplate redis;
+    private volatile java.time.Instant lastGeoRebuild = java.time.Instant.MIN;
     public DispatchService(JdbcTemplate jdbc, StringRedisTemplate redis, @Value("${dispatch.worker.enabled:false}") boolean workerEnabled,
             @Value("${dispatch.radius-meters:5000}") double radiusMeters,
             @Value("${dispatch.surge-pressure-threshold:2.0}") double surgeThreshold,
-            @Value("${dispatch.surge-weight:1.25}") double surgeWeight) {
+            @Value("${dispatch.surge-weight:1.25}") double surgeWeight,
+            @Value("${dispatch.geo-rebuild-interval-seconds:60}") long geoRebuildIntervalSeconds) {
         this.jdbc = jdbc;
         this.redis = redis;
         this.workerEnabled = workerEnabled;
         this.radiusMeters = radiusMeters;
         this.surgeThreshold = surgeThreshold;
         this.surgeWeight = surgeWeight;
+        this.geoRebuildIntervalSeconds = geoRebuildIntervalSeconds;
     }
 
     @Scheduled(fixedDelayString = "${dispatch.poll-interval-ms:1000}")
@@ -46,7 +50,11 @@ public class DispatchService {
     public void dispatchDueJobs() {
         if (!workerEnabled) return;
         expireOffers();
-        rebuildFreshGeoIndex();
+        if (geoRebuildIntervalSeconds <= 0 || lastGeoRebuild.equals(java.time.Instant.MIN)
+                || java.time.Duration.between(lastGeoRebuild, java.time.Instant.now()).toSeconds() >= geoRebuildIntervalSeconds) {
+            rebuildFreshGeoIndex();
+            lastGeoRebuild = java.time.Instant.now();
+        }
         processOutbox();
         List<DispatchJob> jobs = jdbc.query("SELECT id, order_id, attempt FROM dispatch_jobs WHERE state IN ('PENDING','RETRY') "
                 + "AND next_attempt_at <= now() ORDER BY created_at LIMIT 20 FOR UPDATE SKIP LOCKED", (rs, row) ->

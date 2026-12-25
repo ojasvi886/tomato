@@ -29,6 +29,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "app.payment.webhook-secret=integration-test-payment-secret",
         "dispatch.worker.enabled=true",
         "dispatch.poll-interval-ms=60000",
+        "dispatch.geo-rebuild-interval-seconds=0",
         "dispatch.surge-pressure-threshold=0.1"
 })
 class DispatchRaceTests {
