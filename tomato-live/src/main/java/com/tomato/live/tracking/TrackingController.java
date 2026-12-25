@@ -3,6 +3,7 @@ package com.tomato.live.tracking;
 import com.tomato.live.orders.FoodOrder;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CompletableFuture;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -13,8 +14,10 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
 @RestController
+@SecurityRequirement(name="bearerAuth")
 public class TrackingController {
     private final TrackingService tracking;
     private final long heartbeatMs;
@@ -33,6 +36,13 @@ public class TrackingController {
         FoodOrder order = tracking.authorize(id, actor, jwt.getClaimAsString("role"));
         long cursor = parseCursor(lastEventId);
         SseEmitter emitter = new SseEmitter(30L * 60 * 1000);
+        AtomicBoolean connected = new AtomicBoolean(true);
+        emitter.onCompletion(() -> connected.set(false));
+        emitter.onTimeout(() -> {
+            connected.set(false);
+            emitter.complete();
+        });
+        emitter.onError(error -> connected.set(false));
         try {
             var snapshot = new java.util.LinkedHashMap<String, Object>();
             snapshot.put("order_id", id);
@@ -46,7 +56,7 @@ public class TrackingController {
         CompletableFuture.runAsync(() -> {
             try {
                 long heartbeatAt = System.currentTimeMillis();
-                while (!Thread.currentThread().isInterrupted()) {
+                while (connected.get() && !Thread.currentThread().isInterrupted()) {
                     var events = tracking.eventsAfter(id, last[0]);
                     for (var event : events) {
                         emitter.send(SseEmitter.event().id(Long.toString(event.id())).name(event.type()).data(event.payload()));
@@ -56,9 +66,14 @@ public class TrackingController {
                         emitter.send(SseEmitter.event().comment("heartbeat"));
                         heartbeatAt = System.currentTimeMillis();
                     }
-                    Thread.sleep(1000);
+                    if (connected.get()) Thread.sleep(1000);
                 }
-            } catch (Exception e) { emitter.complete(); }
+            } catch (Exception e) {
+                connected.set(false);
+                emitter.complete();
+            } finally {
+                connected.set(false);
+            }
         });
         return emitter;
     }
