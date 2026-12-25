@@ -31,6 +31,28 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 - OpenAPI route descriptions and authentication documentation at `/docs`.
 - Local-only short-lived admin JWT helper for walkthroughs; it uses the configured local JWT secret and exposes no admin-creation API.
 
+## Next local task — OpenRouter support tool selection
+
+The current support endpoint uses deterministic intent parsing. The next local implementation task is to add model-driven tool selection through OpenRouter, keeping the integration small and the existing deterministic behavior as a fallback.
+
+### Scope
+
+- Read `OPENROUTER_API_KEY` and a pinned, tool-capable model ID from environment configuration. Keep the API key out of source control; use a placeholder in `.env.example`.
+- Call OpenRouter's OpenAI-compatible chat completions API from a dedicated Java service, with a short timeout and one tool-selection/response cycle.
+- Expose only three read-only support tools to the model: `get_order_status`, `get_latest_rider_location`, and `get_delay_evidence`.
+- Enforce customer/order authorization in the backend before tool execution. The model must not access the database directly or change order state.
+- Give tool results back to the model for a concise answer grounded in those returned facts.
+- Fall back to the existing deterministic support behavior when the provider is unavailable, times out, or returns an invalid tool call. Do not invent a status or location.
+
+### Local verification and documentation
+
+- Test model selection for status/location/delay questions, invalid tool output, provider failure fallback, authorization, and grounded responses.
+- Run the existing test suite and manually try representative support requests with a local OpenRouter key.
+- Document setup, configuration, fallback behavior, and AI usage in `README.md` and `.env.example`.
+- Before a judge demo, confirm the pinned model still supports tool calls and check the provider's current free-tier limits.
+
+This integration is planned, not implemented yet. OpenRouter free-model availability and limits can change; pin and verify a tool-capable model rather than depending on random routing.
+
 ## Local verification record
 
 On 2026-12-25, `mvn test` passed all 22 tests (8 dispatch-race tests and 14 application/API tests). Coverage includes HTTP ownership and transition checks, payment replay idempotency, dispatch races and retries, batch timing/capacity, and deterministic surge tie-breaking. The suite required Docker/Testcontainers. After fixing a UUID parameter cast in the dispatch candidate query, the Compose stack was rebuilt and the timed 300-order/100-rider simulator passed in 44.67 seconds: all orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. Full Redis GEO recovery rebuilds run once per minute by default; normal rider pings still update GEO immediately. A local one-hour admin JWT helper was verified to issue a token with the `ADMIN` role. OCI deployment and public URL verification remain deferred.
