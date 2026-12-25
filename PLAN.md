@@ -31,7 +31,7 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 - OpenAPI route descriptions and authentication documentation at `/docs`.
 - Local-only short-lived admin JWT helper for walkthroughs; it uses the configured local JWT secret and exposes no admin-creation API.
 
-## Next local task — OpenRouter support tool selection
+## Completed local task — OpenRouter support tool selection
 
 The current support endpoint uses deterministic intent parsing. The next local implementation task is to add model-driven tool selection through OpenRouter, keeping the integration small and the existing deterministic behavior as a fallback.
 
@@ -51,7 +51,7 @@ The current support endpoint uses deterministic intent parsing. The next local i
 - Document setup, configuration, fallback behavior, and AI usage in `README.md` and `.env.example`.
 - Before a judge demo, confirm the pinned model still supports tool calls and check the provider's current free-tier limits.
 
-This integration is planned, not implemented yet. OpenRouter free-model availability and limits can change; pin and verify a tool-capable model rather than depending on random routing.
+Implemented in commit `c3ed8bc`. The optional OpenRouter integration uses a pinned default model, a single declared read-only tool selection, and a grounded response call. It is bounded by an 8-second configurable timeout and falls back to deterministic local support when the key is absent or the provider response fails validation. Customer/order authorization runs before support facts are read or sent. `.env.example` and `README.md` document configuration and fallback. OpenRouter model availability and limits can change; verify tool support and account limits before a judge demo. The integration suite runs without a provider key; a live provider request requires a locally configured key.
 
 ## Local verification record
 
