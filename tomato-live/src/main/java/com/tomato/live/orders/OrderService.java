@@ -97,6 +97,9 @@ public class OrderService {
         FoodOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order was not found"));
         authorizeTransition(order, actorId, role, nextStatus);
+        if (order.getStatus() == nextStatus) {
+            return OrderResponse.from(order);
+        }
         try {
             order.transitionTo(nextStatus);
         } catch (IllegalStateException exception) {
@@ -151,7 +154,13 @@ public class OrderService {
         boolean riderAction = Actor.RIDER.equals(role)
                 && actorId.equals(order.getAssignedRiderId())
                 && (nextStatus == FoodOrder.Status.PICKED_UP || nextStatus == FoodOrder.Status.DELIVERED);
-        if (!restaurantAction && !riderAction) {
+        boolean customerCancellation = Actor.CUSTOMER.equals(role)
+                && order.getCustomerId().equals(actorId)
+                && nextStatus == FoodOrder.Status.CANCELLED
+                && (order.getStatus() == FoodOrder.Status.CANCELLED
+                    || (order.getStatus() == FoodOrder.Status.PLACED
+                        && order.getPaymentStatus() == FoodOrder.PaymentStatus.PENDING));
+        if (!restaurantAction && !riderAction && !customerCancellation) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ROLE_NOT_ALLOWED",
                     "This actor cannot make the requested order transition");
         }

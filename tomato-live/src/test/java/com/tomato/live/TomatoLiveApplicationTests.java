@@ -137,6 +137,17 @@ class TomatoLiveApplicationTests {
     }
 
     @Test
+    void customerCanCancelUnpaidOrderAndRepeatedTransitionIsIdempotent() throws Exception {
+        Actors actors = createActors();
+        String orderId = orderId(createOrder(actors, 1200));
+        HttpResponse<String> cancelled = updateStatus(orderId, "CANCELLED", actors.customerToken());
+        HttpResponse<String> repeated = updateStatus(orderId, "CANCELLED", actors.customerToken());
+        assertEquals(200, cancelled.statusCode(), cancelled.body());
+        assertEquals(200, repeated.statusCode(), repeated.body());
+        assertTrue(repeated.body().contains("\"status\":\"CANCELLED\""), repeated.body());
+    }
+
+    @Test
     void trackingSendsAuthorizedSnapshotWithoutInventingEtaBeforeAssignment() throws Exception {
         Actors actors = createActors();
         String orderId = orderId(createOrder(actors, 850));
