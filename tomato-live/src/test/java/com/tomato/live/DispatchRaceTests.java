@@ -52,7 +52,7 @@ class DispatchRaceTests {
     @Autowired OrderService orderService;
 
     @Test
-    void workerConsumesOutboxAndRebuildsLostRiderGeoIndex() {
+    void workerReprocessingOutboxDoesNotDuplicateDispatchJobOrOffer() {
         UUID rider = UUID.randomUUID();
         UUID restaurant = UUID.randomUUID();
         UUID customer = UUID.randomUUID();
@@ -70,6 +70,14 @@ class DispatchRaceTests {
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_jobs WHERE order_id=?", Integer.class, order));
         assertTrue(jdbc.queryForObject("SELECT processed_at IS NOT NULL FROM outbox_events WHERE id=?", Boolean.class, outbox));
         assertTrue(redis.opsForGeo().position("riders:locations", rider.toString()).getFirst() != null);
+
+        // Simulate redelivery after the event's acknowledgement was lost.
+        jdbc.update("UPDATE outbox_events SET processed_at=NULL WHERE id=?", outbox);
+        dispatch.dispatchDueJobs();
+
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_jobs WHERE order_id=?", Integer.class, order));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_offers WHERE order_id=?", Integer.class, order));
+        assertTrue(jdbc.queryForObject("SELECT processed_at IS NOT NULL FROM outbox_events WHERE id=?", Boolean.class, outbox));
     }
 
     @Test
@@ -209,8 +217,8 @@ class DispatchRaceTests {
     void expiredOfferCanBeRetriedWithTheSameRider() {
         UUID rider = UUID.randomUUID(); UUID restaurant = UUID.randomUUID(); UUID customer = UUID.randomUUID();
         UUID order = UUID.randomUUID(); UUID job = UUID.randomUUID();
-        insertActor(rider, "RIDER", 1, 0, 12.97, 77.59);
-        insertActor(restaurant, "RESTAURANT", 0, 0, 12.97, 77.59);
+        insertActor(rider, "RIDER", 1, 0, 41.0, 101.0);
+        insertActor(restaurant, "RESTAURANT", 0, 0, 41.0, 101.0);
         insertActor(customer, "CUSTOMER", 0, 0, null, null);
         insertOrder(order, customer, restaurant);
         jdbc.update("INSERT INTO dispatch_jobs (id,order_id,state,next_attempt_at) VALUES (?,?,'RETRY',now()-interval '1 minute')", job, order);
