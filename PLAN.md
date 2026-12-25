@@ -26,18 +26,18 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 ### Day 3 — Tracking, support, and rate limits
 
 - SSE snapshots, persisted event IDs, reconnect replay, status/location/ETA/delay events, and heartbeats.
-- Customer-scoped deterministic support answers based on order and event data, with delay classifications. It uses named database helper calls, not an LLM; model-driven AI tool selection remains unimplemented.
+- Customer-scoped support using OpenRouter tool selection over three read-only tools, grounded responses, deterministic fallback, and delay classifications from order/event data.
 - Redis fixed-window limits for order creation, rider location, support, evaluator actor creation, and payment webhooks.
 - OpenAPI route descriptions and authentication documentation at `/docs`.
 - Local-only short-lived admin JWT helper for walkthroughs; it uses the configured local JWT secret and exposes no admin-creation API.
 
 ## Completed local task — OpenRouter support tool selection
 
-The current support endpoint uses deterministic intent parsing. The next local implementation task is to add model-driven tool selection through OpenRouter, keeping the integration small and the existing deterministic behavior as a fallback.
+The support endpoint combines OpenRouter tool selection with deterministic intent-based facts and fallback.
 
 ### Scope
 
-- Read `OPENROUTER_API_KEY` and a pinned, tool-capable model ID from environment configuration. Keep the API key out of source control; use a placeholder in `.env.example`.
+- Read `OPENROUTER_API_KEY` and a configurable model/router ID from environment configuration. The default is `openrouter/free`, which selects an available free model with tool support. Keep the API key out of source control; use a placeholder in `.env.example`.
 - Call OpenRouter's OpenAI-compatible chat completions API from a dedicated Java service, with a short timeout and one tool-selection/response cycle.
 - Expose only three read-only support tools to the model: `get_order_status`, `get_latest_rider_location`, and `get_delay_evidence`.
 - Enforce customer/order authorization in the backend before tool execution. The model must not access the database directly or change order state.
@@ -49,13 +49,13 @@ The current support endpoint uses deterministic intent parsing. The next local i
 - Test model selection for status/location/delay questions, invalid tool output, provider failure fallback, authorization, and grounded responses.
 - Run the existing test suite and manually try representative support requests with a local OpenRouter key.
 - Document setup, configuration, fallback behavior, and AI usage in `README.md` and `.env.example`.
-- Before a judge demo, confirm the pinned model still supports tool calls and check the provider's current free-tier limits.
+- Before a judge demo, confirm the free router has eligible tool-capable endpoints and check the provider's current free-tier limits.
 
-Implemented in commit `c3ed8bc`, with model/test follow-up in `7b85099`. The optional OpenRouter integration uses a pinned default model, a single declared read-only tool selection, and a grounded response call. It is bounded by an 8-second configurable timeout and falls back to deterministic local support when the key is absent or the provider response fails validation. Customer/order authorization runs before support facts are read or sent. Compose forwards the OpenRouter environment settings to the API and worker. The full local suite passed 25 tests. A live request with a configured key received OpenRouter HTTP 429 (`TooManyRequests`), and fallback worked; a successful provider generation remains unverified until the account/model free quota permits it. OpenRouter model availability and limits can change; verify tool support and account limits before a judge demo.
+Implemented in commits `c3ed8bc`, `7b85099`, and `6e98811`. OpenRouter's `openrouter/free` router is the default and selects a free model compatible with the declared read-only tools. The integration makes one selection request and one grounded response request, with an 8-second timeout per request, and falls back to deterministic local support when the key is absent or the provider response fails validation. Customer/order authorization runs before support facts are read or sent. Compose forwards OpenRouter settings to the API and worker. The full local suite passed 25 tests. A live request first got a provider-pool 429 using a single-provider Gemma free model; after switching to `openrouter/free`, a live request successfully selected `get_order_status` and returned a grounded answer. OpenRouter model availability and limits can change; verify them before a judge demo.
 
 ## Local verification record
 
-On 2026-12-25, `mvn test` passed all 22 tests (8 dispatch-race tests and 14 application/API tests). Coverage includes HTTP ownership and transition checks, payment replay idempotency, dispatch races and retries, batch timing/capacity, and deterministic surge tie-breaking. The suite required Docker/Testcontainers. After fixing a UUID parameter cast in the dispatch candidate query, the Compose stack was rebuilt and the timed 300-order/100-rider simulator passed in 44.67 seconds: all orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. Full Redis GEO recovery rebuilds run once per minute by default; normal rider pings still update GEO immediately. A local one-hour admin JWT helper was verified to issue a token with the `ADMIN` role. OCI deployment and public URL verification remain deferred.
+Historical verification on 2026-12-25: `mvn test` passed 22 tests (8 dispatch-race tests and 14 application/API tests). The latest local verification passed 25 tests, adding 3 mocked OpenRouter tests for all tool choices, grounded tool result handoff, invalid output, provider failure, and missing key fallback. Docker/Testcontainers is required for the full suite. The Compose stack reported health `UP`, and a live OpenRouter free-router support request successfully used `get_order_status`. The timed 300-order/100-rider simulator passed in 44.67 seconds: all orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. Full Redis GEO recovery rebuilds run once per minute by default; normal rider pings still update GEO immediately. A local one-hour admin JWT helper was verified to issue a token with the `ADMIN` role. OCI deployment and public URL verification remain deferred.
 
 ## Deferred work
 
@@ -78,7 +78,7 @@ Do not create paid OCI resources or commit `.env` files, signing secrets, privat
 | M4 dispatch and capacity races | Durable worker, row locks, race tests, 200/100 simulator |
 | M5 tracking and ETA | Persisted SSE events, reconnect replay, ETA estimate |
 | M6 payment integrity | Raw-body HMAC, timestamp tolerance, event deduplication |
-| M7 grounded support | Customer-scoped order/event facts and delay classification |
+| M7 grounded support | Customer-scoped authorization, OpenRouter read-only tools, grounded answers, delay evidence, deterministic fallback, and mocked/live verification |
 | Bonus: batching | Atomic two-order offer and capacity reservation |
 | Bonus: surge-aware assignment | Cell pressure, distance/idle score, deterministic tie-break |
 | Bonus: rate limiting | Redis fixed-window counters and standard 429 response |

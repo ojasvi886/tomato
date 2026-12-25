@@ -120,7 +120,7 @@ The current implementation uses Redis fixed one-minute windows keyed by the auth
 
 ## Grounded support / AI
 
-Support uses a deterministic intent parser and reads order, rider-location, and order-event facts from PostgreSQL through named helper calls. It returns status/location or delay answers with the fields used and a delay category/evidence when applicable. Unauthorized and missing orders return the standard API error response; stale or unavailable rider locations produce an explicit no-update answer. This implementation does not call an LLM or external AI service, so model-driven tool selection is not implemented. If an LLM is added later, require structured tool calls and only let it phrase returned facts.
+Support checks customer/order authorization before reading facts. With `OPENROUTER_API_KEY` configured, it calls the OpenAI-compatible OpenRouter chat completions API using `OPENROUTER_MODEL` (default `openrouter/free`). The model can select only `get_order_status`, `get_latest_rider_location`, and `get_delay_evidence`; backend code supplies only facts already fetched for that authorized order. The model cannot query the database or change order state. A concise answer is requested from the tool result. Provider errors, timeouts, invalid tool calls, or missing credentials use the deterministic local response. The default timeout is eight seconds per provider request. `toolsUsed` reports the selected model tool when the model path succeeds and the deterministic helper names on fallback. Tests mock tool calls and provider failure; a local live smoke test has successfully used the free router.
 
 ## OCI Always Free deployment and zero-charge guardrails
 
