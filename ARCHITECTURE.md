@@ -48,8 +48,7 @@ support          intent classification, grounded tool calls, delay classificatio
 - `users`: UUID, role, enabled flag; actor/profile tables for restaurants, customers, riders
 - `riders`: capacity, active load, online flag, latest location time; a rider may hold at most one active delivery slot per capacity unit
 - `orders`: UUID, customer, restaurant, status, total in integer minor units, payment state, assigned rider, timestamps, optional batch id
-- `order_items`: optional order lines with quantity and unit price in minor units; when supplied, line totals must equal the order total
-- `order_items`: order, name, quantity, unit price in minor units
+- `order_items`: optional order lines with name, quantity, and unit price in minor units; when supplied, line totals must equal the order total
 - `rider_locations`: latest sampled position, timestamp; Redis GEO remains the fast latest-position index
 - `dispatch_jobs`: order, next eligible time, attempt number, state; durable async queue records
 - `dispatch_offers`: UUID offer id, order, rider, state, offered/expiry/response times, score/distance, generation; unique constraints prevent duplicate active offers
@@ -83,7 +82,7 @@ Keep all test paths and JSON keys exactly as in the brief. Use standard `{id}` p
 | `POST /api/payments/webhook` | Verify `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>` over exact raw bytes. |
 | `POST /api/support/ask` | Grounded “where is my order?” and “why is it late?” responses plus ops delay classification. |
 | `POST /api/eval/actors` | Keep exact hook contract and gate with `EVAL_ACTORS_ENABLED`. |
-| `/docs` | OpenAPI UI; document auth, request/response/error schemas and SSE event format. |
+| `/docs` | OpenAPI UI with route descriptions, bearer-auth requirements, request/response schemas, standard error shape, and SSE event format. |
 
 Eval request: `{"riders":n,"restaurants":n,"customers":n,"near":{"lat":x,"lng":y},"rider_capacity":2}`. Response must expose `riders:[{id,token,capacity}]`, `restaurants:[{id,token}]`, and `customers:[{id,token}]`. Keep the evaluator's default rider capacity field exactly named `capacity`.
 
@@ -133,6 +132,8 @@ The current implementation uses Redis fixed one-minute windows keyed by the auth
 Implement actual internal tool calls, not free-form status generation: `getOrderForCustomer(orderId, customerId)`, `getLatestRiderLocation(orderId)`, `getOrderTimeline(orderId)`, and `classifyDelay(orderId)`. A small intent parser routes the two required questions. Answers use only tool-returned fields; missing/unauthorized order, missing rider, or no location produces an explicit unknown/no-update answer. Delay classification returns a category and evidence: payment pending, restaurant preparation overdue, dispatch waiting/no eligible rider, rider travel/stale location, or insufficient data. Ops classification can be called by admin and is available in support response. Log tool name and order id, not sensitive payloads. If an LLM is added later, require structured tool calls and only let it phrase the returned facts; the demo works without an external paid AI service.
 
 ## OCI Always Free deployment and zero-charge guardrails
+
+Deployment is the only deferred project scope. The local Compose stack and image build are present; no public OCI deployment or deployed-site verification is claimed.
 
 Deploy a single ARM64-compatible Linux VM in the selected OCI India home region (Mumbai or Hyderabad). Compose services: app/API, worker, PostgreSQL, Redis, and a reverse proxy for HTTPS. Bind databases only to the private Compose network; expose only SSH and HTTPS. Use a persistent Docker volume for PostgreSQL. Configure JWT and webhook secrets as OCI environment/secrets, never repository files. Set `EVAL_ACTORS_ENABLED=true` only on the evaluator deployment if required.
 
