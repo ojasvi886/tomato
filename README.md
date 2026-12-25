@@ -1,10 +1,10 @@
 # Tomato Live Backend
 
-Backend-only Spring Boot implementation for order lifecycle, payment confirmation, asynchronous rider dispatch, live tracking, and grounded support. See [ARCHITECTURE.md](ARCHITECTURE.md) for design and [PLAN.md](PLAN.md) for the three-day build and verification plan.
+Backend-only Spring Boot implementation for order lifecycle, payment confirmation, asynchronous rider dispatch, live tracking, and grounded support. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and API contract, and [PLAN.md](PLAN.md) for implementation status.
 
 ## Status
 
-The local implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. Tracking pollers stop when a stream completes or times out. OpenAPI describes routes and bearer-auth requirements at `/docs`. OCI provisioning, deployment, and public-site verification are the only deferred work.
+The local implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. OpenAPI documentation is available at `/docs`. OCI provisioning, deployment, and public-site verification are deferred.
 
 ## Stack and local run
 
@@ -46,17 +46,17 @@ curl -H "Authorization: Bearer $CUSTOMER_TOKEN" -H "Content-Type: application/js
 
 The stream starts with a `snapshot`, then named `status`, `location`, `eta`, and `delay` events. Persisted events have IDs; reconnect with `Last-Event-ID` to replay later events. Heartbeats are SSE comments every 15 seconds.
 
-## Planned feature coverage
+## Implemented feature coverage
 
 - Mandatory: JWT roles and validation; state machine/idempotency; Redis GEO and 60-second offline rule; async race-safe dispatch and capacity; SSE and ETA; signed idempotent payment; tool-grounded support and delay classification.
 - Bonus: batch up to two compatible orders; surge-aware rider scoring; rate limits.
-- Simulator/tests: concurrent accept/timeout/capacity cases, a 200-order/100-moving-rider simulation, and Day 3 contract tests for support and SSE. Testcontainers requires Docker to execute the integration suite.
+- Verification: concurrent accept/timeout/capacity tests, a 200-order/100-rider simulation, and contract tests for support and SSE. Testcontainers requires Docker to execute the integration suite.
 
 ## Test logins and test results
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Recorded verification on 2026-12-25: `mvn test` passed 18 tests, including dispatch races, outbox/GEO recovery, delivery batch completion/capacity release, item total validation, cancellation/idempotent transitions, stale/mismatched payment webhooks, support ownership/freshness, SSE snapshot/replay/heartbeat, and automated 429 coverage. Local Compose build and startup passed. Smoke checks returned `/docs` 302 to Swagger UI, health `UP`, and support delay category `PAYMENT_PENDING`. The simulator passed against Redis GEO: 200 orders assigned and delivered, zero duplicate/capacity violations, no timeout. It refreshes rider locations during long runs to honor the 60-second online cutoff. Rerun local checks after subsequent code changes. OCI deployment and public URL verification remain deferred.
+Historical local verification recorded on 2026-12-25: `mvn test` passed 18 tests, including dispatch races, outbox/GEO recovery, batch completion and capacity release, item total validation, cancellation and idempotent transitions, payment webhook rejection cases, support ownership and location freshness, SSE snapshot/replay/heartbeat, and 429 coverage. The local Compose build and startup passed. Smoke checks returned `/docs` 302 to Swagger UI, health `UP`, and support delay category `PAYMENT_PENDING`. The simulator reported 200 orders assigned and delivered with no duplicate assignment, capacity violation, or timeout; it refreshes rider locations during long runs to honor the 60-second online cutoff. These results are historical and should be rerun after subsequent changes. OCI deployment and public URL verification remain deferred.
 
 ## AI usage log
 

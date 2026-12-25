@@ -1,8 +1,10 @@
 # Tomato Live Backend Architecture
 
+This document describes the local implementation and the API contract it targets. Current project status and the dated local verification record are in [PLAN.md](PLAN.md) and [README.md](README.md). OCI deployment and public-site checks are deferred.
+
 ## Goal and deployment shape
 
-Build a backend-only, modular Spring Boot application for the complete hackathon contract: authenticated orders and payments, asynchronous dispatch, rider locations, live tracking, grounded support, and all three bonus features. Keep one deployable application with clear modules. Run the HTTP API and independent dispatch worker process from the same code/image on one OCI Always Free VM. The worker is a separate process/container, not code executed in an HTTP request.
+Tomato Live is a backend-only, modular Spring Boot application for authenticated orders and payments, asynchronous dispatch, rider locations, live tracking, grounded support, and the three bonus features. The HTTP API and independent dispatch worker use the same code/image. Locally, Docker Compose runs them as separate containers. The OCI target is one Always Free VM, but it has not been provisioned.
 
 ```mermaid
 flowchart LR
@@ -14,15 +16,14 @@ flowchart LR
   O --> W[Dispatch worker process]
   W --> R
   W --> DB
-  W -->|status/location events| API
-  API --> S[Grounded support tools]
+  API -->|reads durable order events| S[Grounded support]
 ```
 
 ## Stack
 
 - Java 25, Spring Boot, Maven
 - PostgreSQL + Flyway: durable business state and concurrency constraints
-- Redis: rider GEO index, latest ping/presence, rate limit counters, short-lived worker coordination
+- Redis: rider GEO index, latest ping/presence, and rate-limit counters
 - Spring Security JWT: customer, restaurant, rider, admin roles
 - Spring MVC SSE for `GET /api/orders/{id}/track`
 - springdoc OpenAPI UI at `/docs`
@@ -30,26 +31,16 @@ flowchart LR
 
 Use PostgreSQL as the authority for assignment, capacity, order/payment state, and worker work records. Redis is an index/cache and must be rebuildable. Do not use Kafka or a multi-service architecture in this three-day build.
 
-## Modules
+## Code layout
 
-```text
-api/shared       routing, DTO validation, auth, error format, request IDs
-actors           eval fixture creation and JWT issuance
-orders           idempotency, order state machine, customer/restaurant reads
-payments         HMAC webhook verification and event deduplication
-riders           location ingestion, presence, offer inbox
-dispatch         outbox worker, candidate ranking, offers, expiry, acceptance
-tracking         SSE snapshots/events and ETA
-support          intent classification, grounded tool calls, delay classification
-```
+The Java packages are under `tomato-live/src/main/java/com/tomato/live/`: `api`, `auth`, `actors`, `orders`, `payments`, `riders`, `tracking`, and `support`. Dispatch worker logic currently lives in the `riders` package alongside rider location and offer APIs.
 
 ## Data model
 
-- `users`: UUID, role, enabled flag; actor/profile tables for restaurants, customers, riders
-- `riders`: capacity, active load, online flag, latest location time; a rider may hold at most one active delivery slot per capacity unit
+- `actors`: UUID, role, enabled flag, rider capacity and active load, latest coordinates, and last-seen time
 - `orders`: UUID, customer, restaurant, status, total in integer minor units, payment state, assigned rider, timestamps, optional batch id
 - `order_items`: optional order lines with name, quantity, and unit price in minor units; when supplied, line totals must equal the order total
-- `rider_locations`: latest sampled position, timestamp; Redis GEO remains the fast latest-position index
+- Rider location: latest sampled position and timestamp are stored on the actor row; Redis GEO is the fast candidate index
 - `dispatch_jobs`: order, next eligible time, attempt number, state; durable async queue records
 - `dispatch_offers`: UUID offer id, order, rider, state, offered/expiry/response times, score/distance, generation; unique constraints prevent duplicate active offers
 - `idempotency_records`: key, actor, request hash, order id/response; unique `(actor_id, key)`
@@ -111,7 +102,7 @@ After assignment, publish rider location/status events to order subscribers. SSE
 
 Tracking events are persisted in `order_events` with a monotonically increasing database ID per row. `Last-Event-ID` replays later rows on reconnect. The stream emits a snapshot immediately and polls for new durable events, so a process restart does not discard the replay history. ETA currently uses a conservative 25 km/h estimate and is omitted when rider coordinates are missing or stale.
 
-## Bonus features (planned and required in this build)
+## Bonus features
 
 ### Batching: up to two orders on one route
 
@@ -129,7 +120,7 @@ The current implementation uses Redis fixed one-minute windows keyed by the auth
 
 ## Grounded support / AI
 
-Implement actual internal tool calls, not free-form status generation: `getOrderForCustomer(orderId, customerId)`, `getLatestRiderLocation(orderId)`, `getOrderTimeline(orderId)`, and `classifyDelay(orderId)`. A small intent parser routes the two required questions. Answers use only tool-returned fields; missing/unauthorized order, missing rider, or no location produces an explicit unknown/no-update answer. Delay classification returns a category and evidence: payment pending, restaurant preparation overdue, dispatch waiting/no eligible rider, rider travel/stale location, or insufficient data. Ops classification can be called by admin and is available in support response. Log tool name and order id, not sensitive payloads. If an LLM is added later, require structured tool calls and only let it phrase the returned facts; the demo works without an external paid AI service.
+Support uses a small intent parser and reads order, rider-location, and order-event facts from PostgreSQL. It returns status/location or delay answers with the fields used and a delay category/evidence when applicable. Missing, unauthorized, or stale data produces an explicit no-update answer. The current implementation is deterministic and does not call an external AI service. If an LLM is added later, require structured tool calls and only let it phrase returned facts.
 
 ## OCI Always Free deployment and zero-charge guardrails
 

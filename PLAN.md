@@ -1,61 +1,61 @@
 # Implementation Plan and Status
 
-## Current status
+## Project status
 
-All application and local verification work is implemented. The only deferred scope is OCI provisioning, deployment, and testing against a public HTTPS URL. The implementation and local evidence are summarized in [README.md](README.md); detailed design is in [ARCHITECTURE.md](ARCHITECTURE.md).
+The local backend implementation is complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. OCI provisioning, deployment, and checks against a public URL are deferred.
 
-## Completed checkpoints
+The implementation is in [`tomato-live/`](tomato-live/). Run instructions and the dated verification record are in [`README.md`](README.md); design and API contracts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-### Day 1 — Actors, auth, orders, and payment
+## Completed work
 
-- Spring Boot 4 / Java 25 Maven service with PostgreSQL, Redis, Flyway, Spring Security, validation, Actuator, and springdoc.
-- JWT actor tokens and role/ownership enforcement. `POST /api/eval/actors` is controlled by `EVAL_ACTORS_ENABLED`.
-- Order creation with idempotency, optional item lines, minor-unit totals, participant reads, and guarded status transitions.
-- Raw-body HMAC payment webhook with timestamp validation, event deduplication, and payment-state transition.
-- Shared validation and API error response format.
+### Day 1 — Actors, authentication, orders, and payments
 
-### Day 2 — Locations and dispatch
+- Spring Boot 4 / Java 25 Maven service using PostgreSQL, Redis, Flyway, Spring Security, validation, Actuator, and springdoc.
+- JWT actor tokens, role and ownership checks, and a gated `POST /api/eval/actors` fixture endpoint.
+- Order creation with idempotency, optional item lines, integer minor-unit totals, participant reads, and guarded status transitions.
+- Payment webhook with raw-body HMAC verification, timestamp validation, event deduplication, and payment-state transition.
+- Shared request validation and API error response format.
 
-- Rider location ingestion, Redis GEO candidate index, five-second ping throttling, and 60-second online cutoff.
-- Durable dispatch jobs/outbox handling, independent worker process, sequential expiring offers, retries, capacity reservation, and race-safe acceptance.
-- Conservative same-restaurant two-order batches and deterministic surge-aware candidate scoring.
-- Dispatch race coverage and `tomato-live/scripts/simulate_dispatch.py` for 200 orders and 100 riders.
+### Day 2 — Rider locations and dispatch
+
+- Rider location ingestion, Redis GEO candidate index, five-second ping throttling, and a 60-second online cutoff.
+- Durable outbox and dispatch jobs, an independent worker process, sequential expiring offers, retries, capacity reservation, and race-safe acceptance.
+- Conservative same-restaurant batches of up to two orders and deterministic surge-aware candidate scoring.
+- Dispatch race tests and `tomato-live/scripts/simulate_dispatch.py` for a 200-order / 100-rider simulation.
 
 ### Day 3 — Tracking, support, and rate limits
 
-- SSE snapshot, persisted event IDs, reconnect replay, status/location/ETA/delay events, and heartbeats. Stream pollers stop on completion, timeout, and error.
-- Customer-scoped grounded support responses and delay classifications.
+- SSE snapshots, persisted event IDs, reconnect replay, status/location/ETA/delay events, and heartbeats.
+- Customer-scoped support answers based on order and event data, with delay classifications.
 - Redis fixed-window limits for order creation, rider location, support, evaluator actor creation, and payment webhooks.
-- OpenAPI route descriptions and auth documentation at `/docs`.
+- OpenAPI route descriptions and authentication documentation at `/docs`.
 
-## Local verification already recorded
+## Local verification record
 
-The README records the existing local verification: 18 Maven tests, local Compose build/startup, API smoke checks, and a simulator run with 200 assigned and delivered orders and no duplicate/capacity violations or timeout. These results are historical project evidence; rerun the checks after later code changes before relying on them as current.
+The README records a local run on 2026-12-25: 18 Maven tests passed, the Compose stack built and started, API smoke checks passed, and the simulator completed 200 orders with no reported duplicate assignment, capacity violation, or timeout. These are historical results, not a claim that checks were rerun after every later change. Rerun local checks before relying on them as current.
 
-## Remaining work: OCI only
+## Deferred work
 
-- Provision an eligible Always Free VM if capacity is available.
-- Configure HTTPS reverse proxy, host firewall, persistent PostgreSQL storage, and environment secrets.
-- Verify the ARM64 image on the target and deploy API plus independent worker.
-- Check the public HTTPS URL, `/docs`, webhook flow, dispatch, and SSE from outside the VM.
+Only OCI and public-site work is deferred by this plan:
 
-Do not create paid OCI resources or commit `.env`, signing secrets, private keys, or evaluator tokens.
+- Provision an eligible Always Free VM, subject to capacity.
+- Configure HTTPS, firewall rules, persistent PostgreSQL storage, and environment secrets.
+- Deploy the ARM64-compatible API and separate worker.
+- Check the public URL, `/docs`, webhook flow, dispatch, and SSE from outside the VM.
+
+Do not create paid OCI resources or commit `.env` files, signing secrets, private keys, or evaluator tokens.
 
 ## Evaluation coverage map
 
-| Brief item | Local implementation/evidence |
+| Brief item | Local implementation / evidence |
 | --- | --- |
 | M1 auth, roles, validation, errors | JWT, role and ownership checks, DTO constraints, error envelope |
 | M2 lifecycle and idempotency | Transactional state transitions and idempotency records |
 | M3 locations and offline riders | Redis GEO, persisted latest location, 60-second cutoff |
-| M4 dispatch and capacity races | Durable worker, row locks, concurrency tests, 200/100 simulator |
+| M4 dispatch and capacity races | Durable worker, row locks, race tests, 200/100 simulator |
 | M5 tracking and ETA | Persisted SSE events, reconnect replay, ETA estimate |
-| M6 payment integrity | Raw-body HMAC, timestamp tolerance, event dedupe |
+| M6 payment integrity | Raw-body HMAC, timestamp tolerance, event deduplication |
 | M7 grounded support | Customer-scoped order/event facts and delay classification |
 | Bonus: batching | Atomic two-order offer and capacity reservation |
 | Bonus: surge-aware assignment | Cell pressure, distance/idle score, deterministic tie-break |
 | Bonus: rate limiting | Redis fixed-window counters and standard 429 response |
-
-## Commit guidance
-
-Keep commits tied to real working slices and actual work dates. Do not rewrite timestamps to imply work happened on other days. This task requested a commit at each remaining-work checkpoint.
