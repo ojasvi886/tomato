@@ -1,6 +1,6 @@
 # Tomato Live Backend Architecture
 
-This document describes the local implementation and the API contract it targets. Current project status and the dated local verification record are in [PLAN.md](PLAN.md) and [README.md](README.md). OCI deployment and public-site checks are deferred.
+This document describes the local implementation and API contract. Current project status is in [PLAN.md](PLAN.md), and local verification results are in [README.md](README.md). OCI deployment and public-site checks are deferred.
 
 ## Goal and deployment shape
 
@@ -38,11 +38,11 @@ The Java packages are under `tomato-live/src/main/java/com/tomato/live/`: `api`,
 ## Data model
 
 - `actors`: UUID, role, enabled flag, rider capacity and active load, latest coordinates, and last-seen time
-- `orders`: UUID, customer, restaurant, status, total in integer minor units, payment state, assigned rider, timestamps, optional batch id
+- `orders`: UUID, customer, restaurant, status, total in integer minor units, payment state, assigned rider, timestamps
 - `order_items`: optional order lines with name, quantity, and unit price in minor units; when supplied, line totals must equal the order total
 - Rider location: latest sampled position and timestamp are stored on the actor row; Redis GEO is the fast candidate index
 - `dispatch_jobs`: order, next eligible time, attempt number, state; durable async queue records
-- `dispatch_offers`: UUID offer id, order, rider, state, offered/expiry/response times, score/distance, generation; unique constraints prevent duplicate active offers
+- `dispatch_offers`: UUID offer id, one or two orders, rider, state, offered/expiry/response times; partial unique indexes prevent duplicate pending offers per order
 - `idempotency_records`: key, actor, request hash, order id/response; unique `(actor_id, key)`
 - `payment_events`: provider event id, payload hash, processed timestamp; unique provider event id
 - `outbox_events`: event id/type/aggregate/payload, created/processed timestamps
@@ -64,12 +64,12 @@ Keep all test paths and JSON keys exactly as in the brief. Use standard `{id}` p
 | Route | Behavior |
 | --- | --- |
 | `POST /api/orders` | Customer JWT + `Idempotency-Key`; returns `id`, `status`, `total` and payment instructions/state. |
-| `POST /api/orders/{id}/status` | Restaurant/admin transition endpoint; reject illegal state changes. |
+| `POST /api/orders/{id}/status` | Restaurant, assigned rider, or admin transition endpoint, according to lifecycle rules; reject illegal state changes. |
 | `POST /api/riders/{id}/location` | Rider JWT matching `{id}`; accepts lat/lng and ping time. |
 | `POST /api/riders/{id}/offers/{offerId}/accept` | Rider JWT; atomically accept only live offer with capacity. |
-| `GET /api/riders/{id}/offers` | Exact shape `{ "offers": [{ "offer_id": "…", "order_id": "…" }] }`. |
+| `GET /api/riders/{id}/offers` | Returns `{ "offers": [{ "offer_id": "…", "order_id": "…", "second_order_id": null }] }`; `second_order_id` identifies the other order for a batch offer. |
 | `GET /api/orders/{id}` | Authorized participant/admin read; JSON includes `id`, `status`, `total`. |
-| `GET /api/orders/{id}/track` | Customer-authorized SSE; first send current snapshot, then status/location/ETA updates. |
+| `GET /api/orders/{id}/track` | Authorized order participant/admin SSE; first send current snapshot, then status/location/ETA updates. |
 | `POST /api/payments/webhook` | Verify `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>` over exact raw bytes. |
 | `POST /api/support/ask` | Grounded “where is my order?” and “why is it late?” responses plus ops delay classification. |
 | `POST /api/eval/actors` | Keep exact hook contract and gate with `EVAL_ACTORS_ENABLED`. |
@@ -89,14 +89,14 @@ When order becomes `READY`, commit `OrderReady` outbox/dispatch job in the same 
 
 1. Rebuild fresh Redis GEO members from PostgreSQL on worker cycles, remove stale members, query Redis GEO for nearby candidates, filter pings older than 60 seconds and riders without a free capacity slot; recheck candidates against PostgreSQL.
 2. Rank candidates by dispatch score and offer to one rider at a time, for 30 seconds. An unexpired pending offer blocks a duplicate offer to that rider; after expiry, the job can retry with backoff and reconsider riders who are eligible again. Record a no-rider delay reason when no candidate is eligible.
-3. Rider accept and expiry lock/check the same offer/order rows. Acceptance conditionally changes pending/unexpired offer to accepted, claims the still-unassigned ready order, and increments rider active load only when `active_load < capacity`, all in one transaction. Any failed condition rolls back all writes.
-4. On pickup/delivery/cancel, decrement reserved load once. Unique constraints, row locks, conditional updates, and idempotency make retries safe.
+3. Rider acceptance locks the offer row. It conditionally claims the still-unassigned ready order and increments rider active load only when `active_load + order_count <= capacity`, all in one transaction. Any failed condition rolls back all writes. Expiry marks only offers whose deadline has passed.
+4. On delivery or cancellation, recalculate the rider's active load from their remaining READY and PICKED_UP orders. Unique constraints, row locks, conditional updates, and idempotency make retries safe.
 
 Correctness guarantees: at most one assigned rider per order; no rider can exceed capacity, including existing batch reservations; late acceptance returns 409; no double increment/decrement; Redis never grants assignment authority. Test concurrent accept/expire, two orders competing for the last rider slot, and duplicate worker delivery.
 
 ## Location, presence, tracking, and ETA
 
-Accept rider pings every five seconds. Validate latitude/longitude, update Redis GEO and rider `last_seen_at` efficiently, and persist the latest or sampled location to PostgreSQL. Online means last ping is no more than 60 seconds old. Expire stale presence in worker/scheduled cleanup. Return last known position with timestamp, never treat stale location as live.
+Accept rider pings every five seconds. Validate latitude/longitude, update Redis GEO and rider `last_seen_at` efficiently, and persist the latest location to PostgreSQL. Online means last ping is no more than 60 seconds old. The worker removes stale riders from Redis GEO; queries also enforce the 60-second database timestamp cutoff. Return last known position with timestamp, never treat stale location as live.
 
 After assignment, publish rider location/status events to order subscribers. SSE sends a snapshot at connect, then named `status`, `location`, `eta`, and `delay` events, heartbeats, and supports reconnect using event ids. On location ping, recompute ETA from haversine distance and configurable average speed; explicitly label as an estimate. Before assignment, say rider not assigned and omit numeric ETA.
 
@@ -110,17 +110,17 @@ Implement conservative batching only for two READY orders from the same restaura
 
 ### Surge-aware assignment
 
-Compute a transparent integer score from distance, rider idle time, and local ready-order pressure. When ready orders per online free rider in a configured geo cell exceed a threshold, apply a configurable surge weight/priority to the job and expose the reason in dispatch logs/ops classification. `SURGE_WEIGHT` configures the distance multiplier and `SURGE_PRESSURE_THRESHOLD` controls activation. Do not change customer price; no unverified surge pricing. Stable tie-break by rider UUID makes tests deterministic.
+Compute a transparent numeric score from distance and rider idle time. When ready orders per online free rider in a configured geo cell exceed a threshold, apply a configurable multiplier to distance and expose pressure and surge activation in dispatch logs. `SURGE_WEIGHT` configures the distance multiplier and `SURGE_PRESSURE_THRESHOLD` controls activation. Do not change customer price; no unverified surge pricing. Stable tie-break by rider UUID makes tests deterministic.
 
 ### Rate limiting
 
-Use Redis-backed token bucket/fixed-window limits for login/eval, order creation, rider pings, support asks, and payment webhook. Make limits env-configurable and return 429 in standard error format with `Retry-After`. Exempt health/docs or use generous limits. Keep webhook idempotency independent of rate limiting.
+Use Redis-backed fixed-window limits for evaluator actor creation, order creation, rider pings, support asks, and payment webhooks. Make limits env-configurable and return 429 in standard error format with `Retry-After`. Health and docs are exempt. Keep webhook idempotency independent of rate limiting.
 
 The current implementation uses Redis fixed one-minute windows keyed by the authenticated actor for bearer-token routes and source address for public eval/webhook routes. Defaults are 30 order creates per customer, 30 location pings per rider, 20 support asks per actor, 10 eval attempts per source, and 300 webhooks per source per minute. Configure with `RATE_LIMIT_ORDERS_PER_MINUTE`, `RATE_LIMIT_LOCATION_PER_MINUTE`, `RATE_LIMIT_SUPPORT_PER_MINUTE`, `RATE_LIMIT_EVAL_PER_MINUTE`, and `RATE_LIMIT_WEBHOOK_PER_MINUTE`. No login endpoint exists; eval actor creation is the only unauthenticated actor-creation route.
 
 ## Grounded support / AI
 
-Support uses a small intent parser and reads order, rider-location, and order-event facts from PostgreSQL. It returns status/location or delay answers with the fields used and a delay category/evidence when applicable. Missing, unauthorized, or stale data produces an explicit no-update answer. The current implementation is deterministic and does not call an external AI service. If an LLM is added later, require structured tool calls and only let it phrase returned facts.
+Support uses a small intent parser and reads order, rider-location, and order-event facts from PostgreSQL. It returns status/location or delay answers with the fields used and a delay category/evidence when applicable. Unauthorized and missing orders return the standard API error response; stale or unavailable rider locations produce an explicit no-update answer. The current implementation is deterministic and does not call an external AI service. If an LLM is added later, require structured tool calls and only let it phrase returned facts.
 
 ## OCI Always Free deployment and zero-charge guardrails
 
