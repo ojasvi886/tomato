@@ -5,6 +5,7 @@ import com.tomato.live.actors.ActorRepository;
 import com.tomato.live.api.ApiException;
 import com.tomato.live.orders.OrderDtos.CreateRequest;
 import com.tomato.live.orders.OrderDtos.OrderResponse;
+import com.tomato.live.orders.OrderDtos.OrderItemRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -51,8 +52,18 @@ public class OrderService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DELIVERY_LOCATION",
                     "delivery_lat and delivery_lng must be supplied together");
         }
+        if (request.items() != null && !request.items().isEmpty()) {
+            long itemsTotal;
+            try { itemsTotal = request.items().stream().mapToLong(item -> Math.multiplyExact(item.unitPrice(), item.quantity())).reduce(0, Math::addExact); }
+            catch (ArithmeticException exception) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ITEMS_TOTAL", "Order item total is too large");
+            }
+            if (itemsTotal != request.total()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ITEMS_TOTAL_MISMATCH", "Item prices and quantities must add up to total");
+            }
+        }
         String requestHash = hash(request.restaurantId() + ":" + request.total() + ":"
-                + request.deliveryLat() + ":" + request.deliveryLng());
+                + request.deliveryLat() + ":" + request.deliveryLng() + ":" + request.items());
         String lockKey = "order-create:" + customerId + ":" + idempotencyKey;
         jdbcTemplate.query("SELECT pg_advisory_xact_lock(hashtext(?))",
                 (ResultSetExtractor<Void>) resultSet -> {
@@ -78,6 +89,12 @@ public class OrderService {
                         request.deliveryLat(), request.deliveryLng()));
         idempotencyRepository.saveAndFlush(
                 IdempotencyRecord.create(customerId, idempotencyKey, requestHash, order.getId()));
+        if (request.items() != null) {
+            for (OrderItemRequest item : request.items()) {
+                jdbcTemplate.update("INSERT INTO order_items(id,order_id,name,quantity,unit_price) VALUES (?,?,?,?,?)",
+                        UUID.randomUUID(), order.getId(), item.name(), item.quantity(), item.unitPrice());
+            }
+        }
         return OrderResponse.from(order);
     }
 
@@ -105,14 +122,11 @@ public class OrderService {
         } catch (IllegalStateException exception) {
             throw new ApiException(HttpStatus.CONFLICT, "ILLEGAL_ORDER_TRANSITION", exception.getMessage());
         }
-        if ((nextStatus == FoodOrder.Status.DELIVERED || nextStatus == FoodOrder.Status.CANCELLED)
-                && order.getAssignedRiderId() != null) {
-            int released = jdbcTemplate.update("UPDATE actors SET active_load=active_load-1 "
-                    + "WHERE id=? AND role='RIDER' AND active_load > 0", order.getAssignedRiderId());
-            if (released != 1) {
-                throw new ApiException(HttpStatus.CONFLICT, "RIDER_CAPACITY_INVALID",
-                        "Rider capacity reservation could not be released");
-            }
+        UUID riderToRecount = (nextStatus == FoodOrder.Status.DELIVERED || nextStatus == FoodOrder.Status.CANCELLED)
+                ? order.getAssignedRiderId() : null;
+        if (riderToRecount != null) {
+            jdbcTemplate.query("SELECT id FROM actors WHERE id=? AND role='RIDER' FOR UPDATE",
+                    (ResultSetExtractor<Boolean>) rs -> rs.next(), riderToRecount);
         }
         if (nextStatus == FoodOrder.Status.READY) {
             String payload = "{\"order_id\":\"" + order.getId() + "\",\"status\":\"READY\"}";
@@ -123,7 +137,19 @@ public class OrderService {
                     + "ON CONFLICT (order_id) DO NOTHING", UUID.randomUUID(), order.getId());
         }
         tracking.record(orderId, "status", java.util.Map.of("status", nextStatus.name()));
-        return OrderResponse.from(orderRepository.save(order));
+        FoodOrder saved = orderRepository.saveAndFlush(order);
+        if (riderToRecount != null) {
+            jdbcTemplate.update("UPDATE actors SET active_load=(SELECT COUNT(*) FROM orders "
+                    + "WHERE assigned_rider_id=? AND status IN ('READY','PICKED_UP')) WHERE id=? AND role='RIDER'",
+                    riderToRecount, riderToRecount);
+        }
+        if (nextStatus == FoodOrder.Status.DELIVERED || nextStatus == FoodOrder.Status.CANCELLED) {
+            jdbcTemplate.update("UPDATE delivery_batches b SET state=CASE WHEN EXISTS (SELECT 1 FROM orders o "
+                    + "WHERE (o.id=b.first_order_id OR o.id=b.second_order_id) AND o.status NOT IN ('DELIVERED','CANCELLED')) "
+                    + "THEN 'ACTIVE' ELSE 'COMPLETED' END WHERE (b.first_order_id=? OR b.second_order_id=?) AND b.state='ACTIVE'",
+                    orderId, orderId);
+        }
+        return OrderResponse.from(saved);
     }
 
     private Actor requireActor(UUID id, String expectedRole) {

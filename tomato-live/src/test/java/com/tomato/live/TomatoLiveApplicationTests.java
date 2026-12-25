@@ -95,6 +95,35 @@ class TomatoLiveApplicationTests {
     }
 
     @Test
+    void validatesItemTotalsAndPersistsOptionalOrderItems() throws Exception {
+        Actors actors = createActors();
+        String payload = "{\"restaurant_id\":\"" + actors.restaurantId() + "\",\"total\":1000,"
+                + "\"items\":[{\"name\":\"Meal\",\"quantity\":2,\"unit_price\":500}]}";
+        HttpResponse<String> created = post("/api/orders", payload, actors.customerToken(), UUID.randomUUID().toString());
+        assertEquals(201, created.statusCode(), created.body());
+        String orderId = orderId(created.body());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM order_items WHERE order_id=?", Integer.class, UUID.fromString(orderId)));
+        HttpResponse<String> invalid = post("/api/orders", payload.replace("\"total\":1000", "\"total\":999"),
+                actors.customerToken(), UUID.randomUUID().toString());
+        assertEquals(400, invalid.statusCode(), invalid.body());
+        assertTrue(invalid.body().contains("ITEMS_TOTAL_MISMATCH"), invalid.body());
+    }
+
+    @Test
+    void rejectsStaleAndAmountMismatchedPaymentWebhooks() throws Exception {
+        Actors actors = createActors();
+        String orderId = orderId(createOrder(actors, 900));
+        String body = "{\"id\":\"" + UUID.randomUUID() + "\",\"type\":\"payment.succeeded\","
+                + "\"data\":{\"order_id\":\"" + orderId + "\",\"amount\":901}}";
+        HttpResponse<String> stale = post("/api/payments/webhook", body, null, null, signAt(body, Instant.now().minusSeconds(900).getEpochSecond()));
+        HttpResponse<String> mismatch = post("/api/payments/webhook", body, null, null, sign(body));
+        assertEquals(401, stale.statusCode(), stale.body());
+        assertTrue(stale.body().contains("STALE_PAYMENT_SIGNATURE"), stale.body());
+        assertEquals(409, mismatch.statusCode(), mismatch.body());
+        assertTrue(mismatch.body().contains("PAYMENT_AMOUNT_MISMATCH"), mismatch.body());
+    }
+
+    @Test
     void paymentMustBeSignedAndIsProcessedOnceBeforeRestaurantCanMarkReady() throws Exception {
         Actors actors = createActors();
         String order = createOrder(actors, 2400);
@@ -330,7 +359,11 @@ class TomatoLiveApplicationTests {
     }
 
     private String sign(String body) throws Exception {
-        String timestamp = Long.toString(Instant.now().getEpochSecond());
+        return signAt(body, Instant.now().getEpochSecond());
+    }
+
+    private String signAt(String body, long epochSeconds) throws Exception {
+        String timestamp = Long.toString(epochSeconds);
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(WEBHOOK_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
         String digest = java.util.HexFormat.of().formatHex(

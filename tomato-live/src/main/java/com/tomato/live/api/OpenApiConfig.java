@@ -5,6 +5,8 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.StringSchema;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -19,12 +21,22 @@ public class OpenApiConfig {
                 .info(new Info()
                         .title("Tomato Live API")
                         .version("1.0.0")
-                        .description("Order dispatch, payment, and live rider tracking API"))
-                .components(new Components().addSecuritySchemes(BEARER_AUTH,
-                        new SecurityScheme()
-                                .type(SecurityScheme.Type.HTTP)
-                                .scheme("bearer")
-                                .bearerFormat("JWT")))
+                        .description("Order lifecycle, dispatch, payments, and support. API errors use "
+                                + "{error:{code,message,request_id}}. Tracking uses text/event-stream: "
+                                + "snapshot on connect, then status/location/eta/delay events with persisted "
+                                + "event IDs. Send Last-Event-ID to replay later events; heartbeat comments "
+                                + "are sent every 15 seconds. ETA is an estimate."))
+                .components(new Components()
+                        .addSecuritySchemes(BEARER_AUTH, new SecurityScheme()
+                                .type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT"))
+                        .addSchemas("ApiErrorResponse", new ObjectSchema().addProperty("error",
+                                new ObjectSchema().addProperty("code", new StringSchema())
+                                        .addProperty("message", new StringSchema())
+                                        .addProperty("request_id", new StringSchema())))
+                        .addSchemas("TrackingEvent", new ObjectSchema()
+                                .addProperty("id", new StringSchema().description("SSE event ID; use as Last-Event-ID on reconnect"))
+                                .addProperty("event", new StringSchema().description("status, location, eta, or delay"))
+                                .addProperty("data", new ObjectSchema())))
                 .addSecurityItem(new SecurityRequirement().addList(BEARER_AUTH));
     }
 }

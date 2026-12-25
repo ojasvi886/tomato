@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import io.swagger.v3.oas.annotations.Operation;
 
 @RestController
 public class TrackingController {
@@ -24,6 +25,8 @@ public class TrackingController {
     }
 
     @GetMapping(path="/api/orders/{id}/track", produces=MediaType.TEXT_EVENT_STREAM_VALUE)
+    @Operation(summary="Stream live order tracking", description="Emits a snapshot first, then status/location/eta/delay events. "
+            + "Persisted events include SSE IDs. Reconnect with Last-Event-ID to replay later events; heartbeat comments arrive every 15 seconds.")
     public SseEmitter track(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(name="Last-Event-ID", required=false) String lastEventId) {
         UUID actor = UUID.fromString(jwt.getSubject());

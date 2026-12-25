@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tomato.live.riders.DispatchService;
+import com.tomato.live.orders.OrderService;
+import com.tomato.live.orders.FoodOrder;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -31,19 +34,64 @@ class DispatchRaceTests {
     @Container
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
     @Container
-    static final GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+    static final GenericContainer<?> redisContainer = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.data.redis.host", redis::getHost);
-        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        registry.add("spring.data.redis.host", redisContainer::getHost);
+        registry.add("spring.data.redis.port", () -> redisContainer.getMappedPort(6379));
     }
 
     @Autowired JdbcTemplate jdbc;
     @Autowired DispatchService dispatch;
+    @Autowired StringRedisTemplate redis;
+    @Autowired OrderService orderService;
+
+    @Test
+    void workerConsumesOutboxAndRebuildsLostRiderGeoIndex() {
+        UUID rider = UUID.randomUUID();
+        UUID restaurant = UUID.randomUUID();
+        UUID customer = UUID.randomUUID();
+        UUID order = UUID.randomUUID();
+        UUID outbox = UUID.randomUUID();
+        insertActor(rider, "RIDER", 1, 0, 12.97, 77.59);
+        insertActor(restaurant, "RESTAURANT", 0, 0, 12.97, 77.59);
+        insertActor(customer, "CUSTOMER", 0, 0, null, null);
+        insertOrder(order, customer, restaurant);
+        jdbc.update("INSERT INTO outbox_events(id,event_type,aggregate_id,payload) VALUES (?, 'OrderReady', ?, '{}'::jsonb)", outbox, order);
+        redis.delete("riders:locations");
+
+        dispatch.dispatchDueJobs();
+
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM dispatch_jobs WHERE order_id=?", Integer.class, order));
+        assertTrue(jdbc.queryForObject("SELECT processed_at IS NOT NULL FROM outbox_events WHERE id=?", Boolean.class, outbox));
+        assertTrue(redis.opsForGeo().position("riders:locations", rider.toString()).getFirst() != null);
+    }
+
+    @Test
+    void deliveryBatchCompletesAfterBothOrdersFinishAndCapacityIsReleased() {
+        UUID rider = UUID.randomUUID(); UUID restaurant = UUID.randomUUID(); UUID customer = UUID.randomUUID();
+        UUID first = UUID.randomUUID(); UUID second = UUID.randomUUID();
+        insertActor(rider, "RIDER", 2, 2, 12.97, 77.59);
+        insertActor(restaurant, "RESTAURANT", 0, 0, 12.97, 77.59);
+        insertActor(customer, "CUSTOMER", 0, 0, null, null);
+        insertOrder(first, customer, restaurant); insertOrder(second, customer, restaurant);
+        jdbc.update("UPDATE orders SET assigned_rider_id=? WHERE id IN (?,?)", rider, first, second);
+        jdbc.update("INSERT INTO delivery_batches(id,rider_id,first_order_id,second_order_id) VALUES (?,?,?,?)",
+                UUID.randomUUID(), rider, first, second);
+
+        orderService.updateStatus(rider, "RIDER", first, FoodOrder.Status.PICKED_UP);
+        orderService.updateStatus(rider, "RIDER", first, FoodOrder.Status.DELIVERED);
+        assertEquals("ACTIVE", jdbc.queryForObject("SELECT state FROM delivery_batches WHERE first_order_id=?", String.class, first));
+        orderService.updateStatus(rider, "RIDER", second, FoodOrder.Status.PICKED_UP);
+        orderService.updateStatus(rider, "RIDER", second, FoodOrder.Status.DELIVERED);
+
+        assertEquals("COMPLETED", jdbc.queryForObject("SELECT state FROM delivery_batches WHERE first_order_id=?", String.class, first));
+        assertEquals(0, jdbc.queryForObject("SELECT active_load FROM actors WHERE id=?", Integer.class, rider));
+    }
 
     @Test
     void twoOrdersCannotReserveTheRidersLastCapacitySlot() throws Exception {
@@ -137,6 +185,8 @@ class DispatchRaceTests {
 
     @Test
     void dispatchJobRetriesWithBackoffWhenNoRiderIsEligible() {
+        jdbc.update("UPDATE actors SET last_seen_at=now()-interval '2 minutes' WHERE role='RIDER'");
+        redis.delete("riders:locations");
         UUID restaurant = UUID.randomUUID();
         UUID customer = UUID.randomUUID();
         UUID order = UUID.randomUUID();

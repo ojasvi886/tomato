@@ -46,11 +46,29 @@ public class DispatchService {
     public void dispatchDueJobs() {
         if (!workerEnabled) return;
         expireOffers();
-        expireStaleGeoEntries();
+        rebuildFreshGeoIndex();
+        processOutbox();
         List<DispatchJob> jobs = jdbc.query("SELECT id, order_id, attempt FROM dispatch_jobs WHERE state IN ('PENDING','RETRY') "
                 + "AND next_attempt_at <= now() ORDER BY created_at LIMIT 20 FOR UPDATE SKIP LOCKED", (rs, row) ->
                 new DispatchJob(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class), rs.getInt("attempt")));
         for (DispatchJob job : jobs) offerNext(job);
+    }
+
+    private void processOutbox() {
+        List<OutboxEvent> events = jdbc.query("SELECT id,event_type,aggregate_id FROM outbox_events "
+                        + "WHERE processed_at IS NULL ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED",
+                (rs, row) -> new OutboxEvent(rs.getObject("id", UUID.class), rs.getString("event_type"),
+                        rs.getObject("aggregate_id", UUID.class)));
+        for (OutboxEvent event : events) {
+            if ("OrderReady".equals(event.type())) {
+                jdbc.update("INSERT INTO dispatch_jobs(id,order_id) VALUES (?,?) ON CONFLICT(order_id) DO NOTHING",
+                        UUID.randomUUID(), event.aggregateId());
+            } else if (!"OrderAccepted".equals(event.type())) {
+                log.warn("Ignoring unsupported outbox event id={} type={}", event.id(), event.type());
+                continue;
+            }
+            jdbc.update("UPDATE outbox_events SET processed_at=now() WHERE id=? AND processed_at IS NULL", event.id());
+        }
     }
 
     @Transactional
@@ -161,10 +179,14 @@ public class DispatchService {
         return value == null ? 0 : value;
     }
 
-    private void expireStaleGeoEntries() {
+    private void rebuildFreshGeoIndex() {
         List<String> stale = jdbc.query("SELECT id::text FROM actors WHERE role='RIDER' AND (last_seen_at IS NULL OR last_seen_at < now() - interval '60 seconds')",
                 (rs, row) -> rs.getString(1));
         if (!stale.isEmpty()) redis.opsForGeo().remove("riders:locations", stale.toArray(String[]::new));
+        List<GeoActor> fresh = jdbc.query("SELECT id::text,longitude,latitude FROM actors WHERE role='RIDER' "
+                        + "AND enabled AND last_seen_at >= now() - interval '60 seconds' AND latitude IS NOT NULL AND longitude IS NOT NULL",
+                (rs, row) -> new GeoActor(rs.getString(1), rs.getDouble(2), rs.getDouble(3)));
+        for (GeoActor rider : fresh) redis.opsForGeo().add("riders:locations", new Point(rider.longitude(), rider.latitude()), rider.id());
     }
 
     private void retry(DispatchJob job) {
@@ -211,7 +233,11 @@ public class DispatchService {
             throw new ApiException(HttpStatus.CONFLICT, "ASSIGNMENT_UNAVAILABLE", "Order or rider capacity is no longer available");
         jdbc.update("UPDATE dispatch_offers SET state='ACCEPTED', responded_at=now() WHERE id=?", offerId);
         jdbc.update("UPDATE dispatch_jobs SET state='ASSIGNED' WHERE order_id=?", offer.orderId());
-        if (offer.secondOrderId() != null) jdbc.update("UPDATE dispatch_jobs SET state='ASSIGNED' WHERE order_id=?", offer.secondOrderId());
+        if (offer.secondOrderId() != null) {
+            jdbc.update("UPDATE dispatch_jobs SET state='ASSIGNED' WHERE order_id=?", offer.secondOrderId());
+            jdbc.update("INSERT INTO delivery_batches(id,rider_id,first_order_id,second_order_id) VALUES (?,?,?,?)",
+                    UUID.randomUUID(), riderId, offer.orderId(), offer.secondOrderId());
+        }
     }
 
     private Offer mapOffer(ResultSet rs) throws SQLException {
@@ -219,6 +245,8 @@ public class DispatchService {
                 rs.getObject("rider_id", UUID.class));
     }
     private record DispatchJob(UUID id, UUID orderId, int attempt) {}
+    private record OutboxEvent(UUID id, String type, UUID aggregateId) {}
+    private record GeoActor(String id, double longitude, double latitude) {}
     private record BatchOrder(UUID jobId, UUID orderId) {}
     private record Location(double latitude, double longitude) {}
     private record Candidate(UUID id, double latitude, double longitude, java.time.Instant idleSince,

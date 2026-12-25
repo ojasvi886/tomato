@@ -96,28 +96,48 @@ def main():
     delivered, assigned, active_load, violations = set(), set(), {}, 0
     deadline = time.monotonic() + 300
     while len(delivered) < len(orders) and time.monotonic() < deadline:
-        for rider in riders:
+        def get_offers(rider):
             offers = request("GET", f"/api/riders/{rider['id']}/offers", token=rider["token"])["offers"]
+            return rider, offers
+
+        with ThreadPoolExecutor(max_workers=25) as pool:
+            rider_offers = list(pool.map(get_offers, riders))
+
+        def process_rider(row):
+            rider, offers = row
+            rider_assigned, rider_delivered, rider_violations = [], [], 0
             for offer in offers:
-                request("POST", f"/api/riders/{rider['id']}/offers/{offer['offer_id']}/accept", {}, rider["token"])
+                try:
+                    request("POST", f"/api/riders/{rider['id']}/offers/{offer['offer_id']}/accept", {}, rider["token"])
+                except RuntimeError as error:
+                    # Offers expire after 30 seconds. Under a large serial sweep,
+                    # a fetched offer can expire before the accept request lands.
+                    if "HTTP 409" in str(error):
+                        continue
+                    raise
                 batch = [offer["order_id"]]
                 if offer.get("second_order_id"):
                     batch.append(offer["second_order_id"])
-                if any(order_id in target_orders for order_id in batch):
-                    rider_load = active_load.get(rider["id"], 0) + len(batch)
-                    if rider_load > rider["capacity"]:
-                        violations += 1
-                    active_load[rider["id"]] = rider_load
+                if len(batch) > rider["capacity"]:
+                    rider_violations += 1
                 for order_id in batch:
                     if order_id in target_orders:
-                        if order_id in assigned:
-                            violations += 1
-                        assigned.add(order_id)
+                        rider_assigned.append(order_id)
                     request("POST", f"/api/orders/{order_id}/status", {"status": "PICKED_UP"}, rider["token"])
                     request("POST", f"/api/orders/{order_id}/status", {"status": "DELIVERED"}, rider["token"])
                     if order_id in target_orders:
-                        delivered.add(order_id)
-                active_load[rider["id"]] = max(0, active_load.get(rider["id"], 0) - len(batch))
+                        rider_delivered.append(order_id)
+            return rider_assigned, rider_delivered, rider_violations
+
+        with ThreadPoolExecutor(max_workers=25) as pool:
+            results = list(pool.map(process_rider, rider_offers))
+        for rider_assigned, rider_delivered, rider_violations in results:
+            violations += rider_violations
+            for order_id in rider_assigned:
+                if order_id in assigned:
+                    violations += 1
+                assigned.add(order_id)
+            delivered.update(rider_delivered)
         time.sleep(0.25)
 
     print(json.dumps({"orders_created": len(orders), "orders_assigned": len(assigned),
