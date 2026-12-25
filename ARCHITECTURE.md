@@ -119,13 +119,13 @@ Implement conservative batching only for two READY orders from the same restaura
 
 ### Surge-aware assignment
 
-Compute a transparent integer score from distance, rider idle time, and local ready-order pressure. When ready orders per online free rider in a configured geo cell exceed a threshold, apply a configurable surge weight/priority to the job and expose the reason in dispatch logs/ops classification. Do not change customer price; no unverified surge pricing. Stable tie-break by rider UUID makes tests deterministic.
+Compute a transparent integer score from distance, rider idle time, and local ready-order pressure. When ready orders per online free rider in a configured geo cell exceed a threshold, apply a configurable surge weight/priority to the job and expose the reason in dispatch logs/ops classification. `SURGE_WEIGHT` configures the distance multiplier and `SURGE_PRESSURE_THRESHOLD` controls activation. Do not change customer price; no unverified surge pricing. Stable tie-break by rider UUID makes tests deterministic.
 
 ### Rate limiting
 
 Use Redis-backed token bucket/fixed-window limits for login/eval, order creation, rider pings, support asks, and payment webhook. Make limits env-configurable and return 429 in standard error format with `Retry-After`. Exempt health/docs or use generous limits. Keep webhook idempotency independent of rate limiting.
 
-The current implementation uses Redis fixed one-minute windows keyed by the authenticated actor for bearer-token routes and source address for public eval/webhook routes. Defaults are 30 order creates per customer, 30 location pings per rider, 20 support asks per actor, 10 eval/login attempts per source, and 300 webhooks per source per minute. Configure with `RATE_LIMIT_ORDERS_PER_MINUTE`, `RATE_LIMIT_LOCATION_PER_MINUTE`, `RATE_LIMIT_SUPPORT_PER_MINUTE`, `RATE_LIMIT_EVAL_PER_MINUTE`, and `RATE_LIMIT_WEBHOOK_PER_MINUTE`.
+The current implementation uses Redis fixed one-minute windows keyed by the authenticated actor for bearer-token routes and source address for public eval/webhook routes. Defaults are 30 order creates per customer, 30 location pings per rider, 20 support asks per actor, 10 eval attempts per source, and 300 webhooks per source per minute. Configure with `RATE_LIMIT_ORDERS_PER_MINUTE`, `RATE_LIMIT_LOCATION_PER_MINUTE`, `RATE_LIMIT_SUPPORT_PER_MINUTE`, `RATE_LIMIT_EVAL_PER_MINUTE`, and `RATE_LIMIT_WEBHOOK_PER_MINUTE`. No login endpoint exists; eval actor creation is the only unauthenticated actor-creation route.
 
 ## Grounded support / AI
 

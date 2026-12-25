@@ -19,23 +19,23 @@ Build in vertical slices. Deploy a tiny image to OCI on Day 1 before spending ti
 
 ## Day 2 — Locations, dispatch, concurrency, bonus assignment
 
-1. Rider location persistence, GEO, 60-second online filtering, offer-list route, and configurable five-second ping throttling are implemented.
+1. Rider location persistence, Redis GEO candidate filtering, 60-second online filtering plus stale GEO cleanup, offer-list route, and configurable five-second ping throttling are implemented.
 2. Durable jobs, `SKIP LOCKED`, one-at-a-time offers, expiry, exponential retry, independent Compose worker, configurable radius, and deterministic distance/idle/local-cell-pressure ranking are implemented. Pressure uses a coarse 0.1-degree cell.
 3. Transactional acceptance and capacity reservation are implemented and verified with races for two orders competing for the rider's last capacity slot and offer timeout versus acceptance. Worker no-rider retry is covered.
 4. Conservative two-order batching is implemented for same-restaurant ready orders with destinations within 2 km and sufficient rider capacity. Single-order dispatch is used when batch conditions or capacity fail.
-5. Surge-aware ranking uses cell pressure, distance, idle time, and rider UUID tie-break; dispatch scores and no-rider reasons are logged.
-6. `tomato-live/scripts/simulate_dispatch.py` seeds 100 riders and 200 orders and reports assignments, deliveries, duplicate assignments, and timeout. Syntax compilation passed; full execution requires the API, worker, Redis, and PostgreSQL running.
+5. Surge-aware ranking uses cell pressure, distance, idle time, configurable surge weight, and rider UUID tie-break; dispatch scores and no-rider reasons are logged. Batch route order starts with the drop-off closest to the restaurant.
+6. `tomato-live/scripts/simulate_dispatch.py` seeds 100 riders and 200 orders, sends rider keepalive pings during long runs, and reports assignments, deliveries, duplicate assignments, and timeout.
 7. Local API and worker Compose stack, race suite, and simulator pass. OCI deployment and public URL verification remain pending because no OCI target is configured in the workspace.
 
 **Checkpoint/commit:** `feat: add rider locations and race-safe dispatch`; `feat: add batching and surge-aware assignment` after their specific tests pass.
 
 ## Day 3 — SSE, support, rate limits, final verification
 
-1. Added and locally verified SSE snapshot, named status/location/ETA/delay events, durable event IDs/reconnect replay, heartbeat, access checks, and ETA recompute on ping. OCI URL verification is pending.
+1. Added SSE snapshot, named status/location/ETA/delay events, durable event IDs/reconnect replay, heartbeat, access checks, and configurable ETA speed. OCI URL verification is pending.
 2. Added and locally verified grounded support for status/location and delay questions, with customer scoping and tool-use logs.
 3. Added and locally verified Redis fixed-window limits for order create, rider location, support, eval/login and webhook, with standard 429 response and `Retry-After`.
 4. Local contract smoke checks passed for eval actors, order create, support, SSE, and rate limiting. OCI deployed URL contract checks remain pending; no webhook secret was committed.
-5. Dispatch race tests pass. Simulator rerun passed: 200 assigned and delivered, zero capacity/duplicate violations, no timeout.
+5. Dispatch race tests pass. Simulator passed with the Redis GEO candidate implementation: 200 assigned and delivered, zero duplicate/capacity violations, and no timeout. Simulator keeps rider pings current during long runs.
 6. Updated README and architecture notes with setup, env settings, feature state, and verification results.
 7. Local Docker build passed. OCI deployment and public URL review are intentionally deferred per instruction.
 

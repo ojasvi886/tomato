@@ -4,7 +4,7 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-Day 1 and Day 2 implementation is in place. Day 3 now includes durable SSE tracking snapshots/events/reconnect, ETA updates, customer-scoped grounded support, and Redis fixed-window rate limits. Day 3 verification is pending: this environment has no reachable Docker daemon, so Testcontainers cannot start and local HTTP site checks cannot run here. OCI deployment remains unverified because no OCI target is configured.
+Day 1 and Day 2 implementation is in place. Day 3 includes durable SSE tracking snapshots/events/reconnect, configurable ETA updates, customer-scoped grounded support, and Redis fixed-window rate limits. Local integration suite passes. OCI deployment remains intentionally unverified.
 
 ## Stack and local run
 
@@ -22,11 +22,29 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 ## Environment variables
 
-`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `RIDER_LOCATION_PING_SECONDS`, and `RATE_LIMIT_*`. Rate-limit defaults are 30 order creates, 30 rider locations, 20 support requests, 10 eval/login requests, and 120 webhooks per minute. Put the evaluator-provided webhook secret in deployment environment configuration only; never commit its value.
+`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `RIDER_LOCATION_PING_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_PRESSURE_THRESHOLD`, `SURGE_WEIGHT`, and `RATE_LIMIT_*`. Rate-limit defaults are 30 order creates, 30 rider locations, 20 support requests, 10 eval requests, and 300 webhooks per minute. There is no login route. Put the evaluator-provided webhook secret in deployment environment configuration only; never commit its value.
 
 ## Required API
 
 `POST /api/orders`, `POST /api/orders/{id}/status`, `POST /api/riders/{id}/location`, `POST /api/riders/{id}/offers/{offerId}/accept`, `GET /api/riders/{id}/offers`, `GET /api/orders/{id}`, `GET /api/orders/{id}/track` (SSE), `POST /api/payments/webhook`, `POST /api/support/ask`, and gated `POST /api/eval/actors`. Keep the required paths and test JSON keys exact. API docs will be at `/docs`.
+
+## Local request examples
+
+```bash
+curl -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H "Idempotency-Key: demo-order-1" -H "Content-Type: application/json" \
+  -d '{"restaurant_id":"RESTAURANT_UUID","total":1250,"delivery_lat":12.97,"delivery_lng":77.59}' \
+  http://localhost:8080/api/orders
+
+curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  http://localhost:8080/api/orders/ORDER_UUID/track
+
+curl -H "Authorization: Bearer $CUSTOMER_TOKEN" -H "Content-Type: application/json" \
+  -d '{"order_id":"ORDER_UUID","question":"Where is my order?"}' \
+  http://localhost:8080/api/support/ask
+```
+
+The stream starts with a `snapshot`, then named `status`, `location`, `eta`, and `delay` events. Persisted events have IDs; reconnect with `Last-Event-ID` to replay later events. Heartbeats are SSE comments every 15 seconds.
 
 ## Planned feature coverage
 
@@ -38,7 +56,7 @@ OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity 
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Verification on 2026-12-25: `mvn test` passes all 9 tests, including dispatch race cases plus support and SSE contract tests. Local Compose build and startup pass. Smoke checks returned `/docs` 302 to Swagger UI, health `UP`, support delay category `PAYMENT_PENDING`, SSE `event:snapshot`, and 429 on the 21st support request. The simulator passed with 200 orders assigned and delivered, zero duplicate/capacity violations, and no timeout. OCI deployment and public URL verification are intentionally deferred.
+Verification on 2026-12-25: `mvn test` passes all 11 tests, including dispatch race cases, unpaid cancellation/idempotent transitions, support ownership/freshness, and SSE snapshot coverage. Local Compose build and startup pass. Smoke checks returned `/docs` 302 to Swagger UI, health `UP`, support delay category `PAYMENT_PENDING`, SSE `event:snapshot`, and 429 on the 21st support request. The simulator passed against Redis GEO: 200 orders assigned and delivered, zero duplicate/capacity violations, no timeout. It refreshes rider locations during long runs to honor the 60-second online cutoff. OCI deployment and public URL verification are intentionally deferred.
 
 ## AI usage log
 
