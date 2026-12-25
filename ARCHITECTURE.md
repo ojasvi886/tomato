@@ -67,7 +67,7 @@ Keep all test paths and JSON keys exactly as in the brief. Use standard `{id}` p
 | `POST /api/orders/{id}/status` | Restaurant, assigned rider, or admin transition endpoint, according to lifecycle rules; reject illegal state changes. |
 | `POST /api/riders/{id}/location` | Rider JWT matching `{id}`; accepts lat/lng and ping time. |
 | `POST /api/riders/{id}/offers/{offerId}/accept` | Rider JWT; atomically accept only live offer with capacity. |
-| `GET /api/riders/{id}/offers` | Returns `{ "offers": [{ "offer_id": "…", "order_id": "…", "second_order_id": null }] }`; `second_order_id` identifies the other order for a batch offer. |
+| `GET /api/riders/{id}/offers` | Returns `{ "offers": [{ "offer_id": "…", "order_id": "…", "second_order_id": null }] }`; required evaluator keys `offer_id` and `order_id` are present, and `second_order_id` identifies the second order for a batch offer. |
 | `GET /api/orders/{id}` | Authorized participant/admin read; JSON includes `id`, `status`, `total`. |
 | `GET /api/orders/{id}/track` | Authorized order participant/admin SSE; first send current snapshot, then status/location/ETA updates. |
 | `POST /api/payments/webhook` | Verify `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>` over exact raw bytes. |
@@ -120,7 +120,7 @@ The current implementation uses Redis fixed one-minute windows keyed by the auth
 
 ## Grounded support / AI
 
-Support uses a small intent parser and reads order, rider-location, and order-event facts from PostgreSQL. It returns status/location or delay answers with the fields used and a delay category/evidence when applicable. Unauthorized and missing orders return the standard API error response; stale or unavailable rider locations produce an explicit no-update answer. The current implementation is deterministic and does not call an external AI service. If an LLM is added later, require structured tool calls and only let it phrase returned facts.
+Support uses a deterministic intent parser and reads order, rider-location, and order-event facts from PostgreSQL through named helper calls. It returns status/location or delay answers with the fields used and a delay category/evidence when applicable. Unauthorized and missing orders return the standard API error response; stale or unavailable rider locations produce an explicit no-update answer. This implementation does not call an LLM or external AI service, so model-driven tool selection is not implemented. If an LLM is added later, require structured tool calls and only let it phrase returned facts.
 
 ## OCI Always Free deployment and zero-charge guardrails
 

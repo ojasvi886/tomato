@@ -26,13 +26,13 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 ### Day 3 — Tracking, support, and rate limits
 
 - SSE snapshots, persisted event IDs, reconnect replay, status/location/ETA/delay events, and heartbeats.
-- Customer-scoped support answers based on order and event data, with delay classifications.
+- Customer-scoped deterministic support answers based on order and event data, with delay classifications. It uses named database helper calls, not an LLM; model-driven AI tool selection remains unimplemented.
 - Redis fixed-window limits for order creation, rider location, support, evaluator actor creation, and payment webhooks.
 - OpenAPI route descriptions and authentication documentation at `/docs`.
 
 ## Local verification record
 
-The README records the latest local verification. Maven tests cover HTTP ownership and transition checks, payment replay idempotency, dispatch races and retries, batch timing/capacity, and deterministic surge tie-breaking. Earlier Compose, API smoke, and simulator results are also recorded there. Rerun local checks after subsequent code changes before relying on older results as current.
+On 2026-12-25, `mvn test` passed all 22 tests (8 dispatch-race tests and 14 application/API tests). Coverage includes HTTP ownership and transition checks, payment replay idempotency, dispatch races and retries, batch timing/capacity, and deterministic surge tie-breaking. The suite required Docker/Testcontainers. After fixing a UUID parameter cast in the dispatch candidate query, the Compose stack was rebuilt and the 200-order/100-rider simulator passed: all 200 orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. Health was UP. OCI deployment and public URL verification remain deferred.
 
 ## Deferred work
 

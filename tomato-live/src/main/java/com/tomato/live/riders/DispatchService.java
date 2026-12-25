@@ -154,7 +154,7 @@ public class DispatchService {
                 + "COALESCE(a.last_assigned_at, a.created_at) AS idle_since FROM actors a "
                 + "WHERE a.role='RIDER' AND a.enabled AND a.last_seen_at >= now() - interval '60 seconds' "
                 + "AND a.active_load + ? <= a.capacity AND a.latitude IS NOT NULL AND a.id IN (" + marks + ") "
-                + "AND NOT EXISTS (SELECT 1 FROM dispatch_offers o WHERE (o.order_id=? OR o.second_order_id=?) "
+                + "AND NOT EXISTS (SELECT 1 FROM dispatch_offers o WHERE (o.order_id=?::uuid OR o.second_order_id=?::uuid) "
                 + "AND o.rider_id=a.id AND o.state='PENDING' AND o.expires_at > now())",
                 (rs, row) -> new Candidate(rs.getObject("id", UUID.class), rs.getDouble("latitude"),
                         rs.getDouble("longitude"), rs.getTimestamp("idle_since").toInstant()),
