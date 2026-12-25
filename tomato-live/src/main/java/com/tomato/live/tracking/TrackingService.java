@@ -17,11 +17,15 @@ public class TrackingService {
     private final FoodOrderRepository orders;
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
+    private final double averageSpeedKmh;
 
-    public TrackingService(FoodOrderRepository orders, JdbcTemplate jdbc, ObjectMapper mapper) {
+    public TrackingService(FoodOrderRepository orders, JdbcTemplate jdbc, ObjectMapper mapper,
+            @org.springframework.beans.factory.annotation.Value("${eta.average-speed-kmh:25}") double averageSpeedKmh) {
         this.orders = orders;
         this.jdbc = jdbc;
         this.mapper = mapper;
+        if (averageSpeedKmh <= 0) throw new IllegalArgumentException("ETA average speed must be positive");
+        this.averageSpeedKmh = averageSpeedKmh;
     }
 
     @Transactional(readOnly = true)
@@ -67,7 +71,7 @@ public class TrackingService {
         double lat = ((Number) location[0]).doubleValue();
         double lng = ((Number) location[1]).doubleValue();
         double distance = haversine(lat, lng, order.getDeliveryLatitude(), order.getDeliveryLongitude());
-        return Math.max(60, Math.round(distance / 25.0 * 3600));
+        return Math.max(60, Math.round(distance / averageSpeedKmh * 3600));
     }
 
     private double haversine(double a, double b, double c, double d) {

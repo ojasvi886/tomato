@@ -14,6 +14,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.geo.Circle;
+import org.springframework.data.geo.Distance;
+import org.springframework.data.geo.Metrics;
+import org.springframework.data.geo.Point;
 
 @Service
 public class DispatchService {
@@ -22,13 +27,18 @@ public class DispatchService {
     private final boolean workerEnabled;
     private final double radiusMeters;
     private final double surgeThreshold;
-    public DispatchService(JdbcTemplate jdbc, @Value("${dispatch.worker.enabled:false}") boolean workerEnabled,
+    private final double surgeWeight;
+    private final StringRedisTemplate redis;
+    public DispatchService(JdbcTemplate jdbc, StringRedisTemplate redis, @Value("${dispatch.worker.enabled:false}") boolean workerEnabled,
             @Value("${dispatch.radius-meters:5000}") double radiusMeters,
-            @Value("${dispatch.surge-pressure-threshold:2.0}") double surgeThreshold) {
+            @Value("${dispatch.surge-pressure-threshold:2.0}") double surgeThreshold,
+            @Value("${dispatch.surge-weight:1.25}") double surgeWeight) {
         this.jdbc = jdbc;
+        this.redis = redis;
         this.workerEnabled = workerEnabled;
         this.radiusMeters = radiusMeters;
         this.surgeThreshold = surgeThreshold;
+        this.surgeWeight = surgeWeight;
     }
 
     @Scheduled(fixedDelayString = "${dispatch.poll-interval-ms:1000}")
@@ -36,6 +46,7 @@ public class DispatchService {
     public void dispatchDueJobs() {
         if (!workerEnabled) return;
         expireOffers();
+        expireStaleGeoEntries();
         List<DispatchJob> jobs = jdbc.query("SELECT id, order_id, attempt FROM dispatch_jobs WHERE state IN ('PENDING','RETRY') "
                 + "AND next_attempt_at <= now() ORDER BY created_at LIMIT 20 FOR UPDATE SKIP LOCKED", (rs, row) ->
                 new DispatchJob(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class), rs.getInt("attempt")));
@@ -100,27 +111,60 @@ public class DispatchService {
         log.info("Dispatch candidate order={} rider={} score={} distance_m={} idle_seconds={} local_pressure={} surge={}",
                 job.orderId(), best.id(), Math.round(best.score()), Math.round(best.distanceMeters()),
                 java.time.Duration.between(best.idleSince(), java.time.Instant.now()).toSeconds(), pressure, surge);
+        UUID primaryOrder = job.orderId();
+        UUID secondOrder = batch == null ? null : batch.orderId();
+        if (secondOrder != null && distanceMeters(lat, lng,
+                findDropoffLat(secondOrder), findDropoffLng(secondOrder))
+                < distanceMeters(lat, lng, findDropoffLat(primaryOrder), findDropoffLng(primaryOrder))) {
+            UUID swap = primaryOrder; primaryOrder = secondOrder; secondOrder = swap;
+        }
         jdbc.update("INSERT INTO dispatch_offers (id, order_id, second_order_id, rider_id, state, expires_at) "
                         + "VALUES (?, ?, ?, ?, 'PENDING', now() + interval '30 seconds')",
-                UUID.randomUUID(), job.orderId(), batch == null ? null : batch.orderId(), best.id());
+                UUID.randomUUID(), primaryOrder, secondOrder, best.id());
         jdbc.update("UPDATE dispatch_jobs SET state='OFFERED', attempt=attempt+1 WHERE id=?", job.id());
         if (batch != null) jdbc.update("UPDATE dispatch_jobs SET state='OFFERED', attempt=attempt+1 WHERE id=?", batch.jobId());
     }
 
     private Candidate chooseCandidate(UUID orderId, double lat, double lng, int orderCount, boolean surge) {
+        var nearby = redis.opsForGeo().radius("riders:locations",
+                new Circle(new Point(lng, lat), new Distance(radiusMeters / 1000.0, Metrics.KILOMETERS)));
+        if (nearby == null || nearby.getContent().isEmpty()) return null;
+        List<String> ids = nearby.getContent().stream().map(result -> result.getContent().getName()).toList();
+        String marks = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
         List<Candidate> candidates = jdbc.query("SELECT a.id, a.latitude, a.longitude, "
                 + "COALESCE(a.last_assigned_at, a.created_at) AS idle_since FROM actors a "
                 + "WHERE a.role='RIDER' AND a.enabled AND a.last_seen_at >= now() - interval '60 seconds' "
-                + "AND a.active_load + ? <= a.capacity AND a.latitude IS NOT NULL "
-                + "AND NOT EXISTS (SELECT 1 FROM dispatch_offers o WHERE o.order_id=? AND o.rider_id=a.id)",
+                + "AND a.active_load + ? <= a.capacity AND a.latitude IS NOT NULL AND a.id IN (" + marks + ") "
+                + "AND NOT EXISTS (SELECT 1 FROM dispatch_offers o WHERE (o.order_id=? OR o.second_order_id=?) AND o.rider_id=a.id)",
                 (rs, row) -> new Candidate(rs.getObject("id", UUID.class), rs.getDouble("latitude"),
-                        rs.getDouble("longitude"), rs.getTimestamp("idle_since").toInstant()), orderCount, orderId);
+                        rs.getDouble("longitude"), rs.getTimestamp("idle_since").toInstant()),
+                candidateArgs(orderCount, ids, orderId));
         return candidates.stream().map(candidate -> candidate.withDistance(distanceMeters(lat, lng,
                         candidate.latitude(), candidate.longitude())))
                 .filter(candidate -> candidate.distanceMeters() <= radiusMeters)
-                .map(candidate -> candidate.withScore(candidate.distanceMeters() * (surge ? 1.25 : 1.0)
+                .map(candidate -> candidate.withScore(candidate.distanceMeters() * (surge ? surgeWeight : 1.0)
                         - Math.min(3600, java.time.Duration.between(candidate.idleSince(), java.time.Instant.now()).toSeconds()) * 0.25))
                 .min(Comparator.comparingDouble(Candidate::score).thenComparing(Candidate::id)).orElse(null);
+    }
+
+    private Object[] candidateArgs(int count, List<String> ids, UUID orderId) {
+        var args = new java.util.ArrayList<Object>(); args.add(count); args.addAll(ids); args.add(orderId); args.add(orderId);
+        return args.toArray();
+    }
+
+    private double findDropoffLat(UUID orderId) {
+        Double value = jdbc.queryForObject("SELECT COALESCE(delivery_latitude, a.latitude) FROM orders o JOIN actors a ON a.id=o.restaurant_id WHERE o.id=?", Double.class, orderId);
+        return value == null ? 0 : value;
+    }
+    private double findDropoffLng(UUID orderId) {
+        Double value = jdbc.queryForObject("SELECT COALESCE(delivery_longitude, a.longitude) FROM orders o JOIN actors a ON a.id=o.restaurant_id WHERE o.id=?", Double.class, orderId);
+        return value == null ? 0 : value;
+    }
+
+    private void expireStaleGeoEntries() {
+        List<String> stale = jdbc.query("SELECT id::text FROM actors WHERE role='RIDER' AND (last_seen_at IS NULL OR last_seen_at < now() - interval '60 seconds')",
+                (rs, row) -> rs.getString(1));
+        if (!stale.isEmpty()) redis.opsForGeo().remove("riders:locations", stale.toArray(String[]::new));
     }
 
     private void retry(DispatchJob job) {
