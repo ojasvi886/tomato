@@ -56,7 +56,7 @@ The stream starts with a `snapshot`, then named `status`, `location`, `eta`, and
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Verification on 2026-12-25: `mvn test` passes all 11 tests, including dispatch race cases, unpaid cancellation/idempotent transitions, support ownership/freshness, and SSE snapshot coverage. Local Compose build and startup pass. Smoke checks returned `/docs` 302 to Swagger UI, health `UP`, support delay category `PAYMENT_PENDING`, SSE `event:snapshot`, and 429 on the 21st support request. The simulator passed against Redis GEO: 200 orders assigned and delivered, zero duplicate/capacity violations, no timeout. It refreshes rider locations during long runs to honor the 60-second online cutoff. OCI deployment and public URL verification are intentionally deferred.
+Verification on 2026-12-25: `mvn test` passes all 14 tests, including dispatch races, cancellation/idempotent transitions, support ownership/freshness, SSE snapshot/replay/heartbeat, and automated 429 coverage. Local Compose build and startup pass. Smoke checks returned `/docs` 302 to Swagger UI, health `UP`, and support delay category `PAYMENT_PENDING`. The simulator passed against Redis GEO: 200 orders assigned and delivered, zero duplicate/capacity violations, no timeout. It refreshes rider locations during long runs to honor the 60-second online cutoff. OCI deployment and public URL verification are intentionally deferred.
 
 ## AI usage log
 
