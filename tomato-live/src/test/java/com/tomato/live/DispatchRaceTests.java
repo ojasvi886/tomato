@@ -28,7 +28,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "app.security.jwt-secret=integration-test-jwt-secret-32-bytes-minimum",
         "app.payment.webhook-secret=integration-test-payment-secret",
         "dispatch.worker.enabled=true",
-        "dispatch.poll-interval-ms=60000"
+        "dispatch.poll-interval-ms=60000",
+        "dispatch.surge-pressure-threshold=0.1"
 })
 class DispatchRaceTests {
     @Container
@@ -202,6 +203,29 @@ class DispatchRaceTests {
         assertEquals(1, jdbc.queryForObject("SELECT attempt FROM dispatch_jobs WHERE id=?", Integer.class, job));
         assertTrue(Boolean.TRUE.equals(jdbc.queryForObject("SELECT next_attempt_at > now() FROM dispatch_jobs WHERE id=?",
                 Boolean.class, job)));
+    }
+
+    @Test
+    void equalSurgeScoresUseRiderUuidAsStableTieBreak() {
+        UUID lowerRider = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID higherRider = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID restaurant = UUID.randomUUID();
+        UUID customer = UUID.randomUUID();
+        UUID order = UUID.randomUUID();
+        UUID job = UUID.randomUUID();
+        insertActor(lowerRider, "RIDER", 1, 0, 20.0, 20.0);
+        insertActor(higherRider, "RIDER", 1, 0, 20.0, 20.0);
+        insertActor(restaurant, "RESTAURANT", 0, 0, 20.0, 20.0);
+        insertActor(customer, "CUSTOMER", 0, 0, null, null);
+        jdbc.update("UPDATE actors SET last_assigned_at=now()-interval '1 hour' WHERE id IN (?,?)",
+                lowerRider, higherRider);
+        insertOrder(order, customer, restaurant);
+        jdbc.update("INSERT INTO dispatch_jobs (id, order_id) VALUES (?, ?)", job, order);
+
+        dispatch.dispatchDueJobs();
+
+        UUID offeredRider = jdbc.queryForObject("SELECT rider_id FROM dispatch_offers WHERE order_id=?", UUID.class, order);
+        assertEquals(lowerRider, offeredRider);
     }
 
     private void acceptWhenStarted(CountDownLatch start, UUID rider, UUID offer, AtomicInteger accepted) {

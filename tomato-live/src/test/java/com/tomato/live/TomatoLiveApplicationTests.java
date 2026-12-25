@@ -150,6 +150,31 @@ class TomatoLiveApplicationTests {
         assertTrue(ready.body().contains("\"status\":\"READY\""), ready.body());
         assertEquals(200, fetched.statusCode(), fetched.body());
         assertTrue(fetched.body().contains("\"total\":2400"), fetched.body());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM payment_events WHERE event_id=?", Integer.class, eventId));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM outbox_events WHERE aggregate_id=? AND event_type='OrderAccepted'",
+                Integer.class, UUID.fromString(orderId)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM order_events WHERE order_id=? AND payload->>'status'='ACCEPTED'",
+                Integer.class, UUID.fromString(orderId)));
+    }
+
+    @Test
+    void enforcesOrderOwnershipAndRejectsIllegalTransitionWithoutChangingState() throws Exception {
+        Actors owner = createActors();
+        Actors other = createActors();
+        String orderId = orderId(createOrder(owner, 1100));
+
+        HttpResponse<String> otherCustomerRead = get("/api/orders/" + orderId, other.customerToken());
+        HttpResponse<String> customerReady = updateStatus(orderId, "READY", owner.customerToken());
+        HttpResponse<String> wrongRestaurantReady = updateStatus(orderId, "READY", other.restaurantToken());
+        HttpResponse<String> prematureReady = updateStatus(orderId, "READY", owner.restaurantToken());
+
+        assertEquals(403, otherCustomerRead.statusCode(), otherCustomerRead.body());
+        assertTrue(otherCustomerRead.body().contains("ORDER_ACCESS_DENIED"), otherCustomerRead.body());
+        assertEquals(403, customerReady.statusCode(), customerReady.body());
+        assertEquals(403, wrongRestaurantReady.statusCode(), wrongRestaurantReady.body());
+        assertEquals(409, prematureReady.statusCode(), prematureReady.body());
+        assertTrue(prematureReady.body().contains("ILLEGAL_ORDER_TRANSITION"), prematureReady.body());
+        assertEquals("PLACED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, UUID.fromString(orderId)));
     }
 
     @Test

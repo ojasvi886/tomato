@@ -32,7 +32,7 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 
 ## Local verification record
 
-The README records a local run on 2026-12-25: 18 Maven tests passed, the Compose stack built and started, API smoke checks passed, and the simulator completed 200 orders with no reported duplicate assignment, capacity violation, or timeout. These are historical results, not a claim that checks were rerun after every later change. Rerun local checks before relying on them as current.
+The README records local verification on 2026-12-25. The latest Maven run passed 20 tests, including HTTP ownership and transition checks, payment replay idempotency assertions, and deterministic surge tie-breaking. Earlier Compose, API smoke, and simulator results are also recorded there. Rerun local checks after subsequent code changes before relying on older results as current.
 
 ## Deferred work
 
