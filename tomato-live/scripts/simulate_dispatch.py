@@ -10,6 +10,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 BASE = os.environ.get("TOMATO_URL", "http://127.0.0.1:8080").rstrip("/")
 SECRET = os.environ.get("WEBHOOK_SECRET")
@@ -53,6 +55,22 @@ def main():
         request("POST", f"/api/riders/{rider['id']}/location", {"lat": LAT, "lng": LNG}, rider["token"])
     print("Seeded 100 riders and sent initial pings", flush=True)
 
+    stop_heartbeats = threading.Event()
+
+    def keep_riders_online():
+        with ThreadPoolExecutor(max_workers=25) as pool:
+            while not stop_heartbeats.wait(25):
+                jobs = [pool.submit(request, "POST", f"/api/riders/{rider['id']}/location",
+                                    {"lat": LAT, "lng": LNG}, rider["token"]) for rider in riders]
+                for job in jobs:
+                    try:
+                        job.result()
+                    except Exception as error:
+                        print(f"Rider keepalive failed: {error}", file=sys.stderr, flush=True)
+
+    heartbeat = threading.Thread(target=keep_riders_online, daemon=True)
+    heartbeat.start()
+
     orders = []
     for index, customer in enumerate(customers):
         amount = 1000 + index
@@ -66,6 +84,13 @@ def main():
         orders.append(created["id"])
         if (index + 1) % 25 == 0:
             print(f"Prepared {index + 1}/200 paid ready orders", flush=True)
+
+    # Keep the entire seeded rider pool online after the order-preparation phase.
+    # Without this refresh, the 60-second presence cutoff can expire riders while
+    # the 200 payment/order requests are being prepared.
+    for rider in riders:
+        request("POST", f"/api/riders/{rider['id']}/location", {"lat": LAT, "lng": LNG}, rider["token"])
+    print("Refreshed 100 rider locations before dispatch", flush=True)
 
     target_orders = set(orders)
     delivered, assigned, active_load, violations = set(), set(), {}, 0
@@ -99,7 +124,9 @@ def main():
                       "orders_delivered": len(delivered), "capacity_or_duplicate_violations": violations,
                       "timed_out": len(delivered) != len(target_orders)}, indent=2))
     if len(delivered) != len(target_orders) or violations:
+        stop_heartbeats.set()
         sys.exit(1)
+    stop_heartbeats.set()
 
 
 if __name__ == "__main__":

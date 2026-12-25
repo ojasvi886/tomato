@@ -130,7 +130,7 @@ public class DispatchService {
                 new Circle(new Point(lng, lat), new Distance(radiusMeters / 1000.0, Metrics.KILOMETERS)));
         if (nearby == null || nearby.getContent().isEmpty()) return null;
         List<String> ids = nearby.getContent().stream().map(result -> result.getContent().getName()).toList();
-        String marks = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        String marks = String.join(",", java.util.Collections.nCopies(ids.size(), "?::uuid"));
         List<Candidate> candidates = jdbc.query("SELECT a.id, a.latitude, a.longitude, "
                 + "COALESCE(a.last_assigned_at, a.created_at) AS idle_since FROM actors a "
                 + "WHERE a.role='RIDER' AND a.enabled AND a.last_seen_at >= now() - interval '60 seconds' "

@@ -17,6 +17,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -46,6 +47,8 @@ class TomatoLiveApplicationTests {
     private int port;
 
     private final HttpClient http = HttpClient.newHttpClient();
+    @org.springframework.beans.factory.annotation.Autowired
+    private JdbcTemplate jdbc;
 
     @Test
     void createsActorsAndDocumentsEndpoints() throws Exception {
@@ -134,6 +137,35 @@ class TomatoLiveApplicationTests {
         assertEquals(200, answer.statusCode(), answer.body());
         assertTrue(answer.body().contains("PAYMENT_PENDING"), answer.body());
         assertTrue(answer.body().contains("classifyDelay"), answer.body());
+
+        Actors anotherCustomer = createActors();
+        HttpResponse<String> unauthorized = post("/api/support/ask", "{\"order_id\":\"" + orderId
+                + "\",\"question\":\"Where is my order?\"}", anotherCustomer.customerToken(), null);
+        assertEquals(403, unauthorized.statusCode(), unauthorized.body());
+    }
+
+    @Test
+    void supportDoesNotPresentStaleRiderLocationAsCurrent() throws Exception {
+        HttpResponse<String> response = post("/api/eval/actors",
+                "{\"riders\":1,\"restaurants\":1,\"customers\":1,\"near\":{\"lat\":12.97,\"lng\":77.59},\"rider_capacity\":1}", null, null);
+        assertEquals(201, response.statusCode(), response.body());
+        String[] customer = actorMatches(response.body(), "customers");
+        String[] restaurant = actorMatches(response.body(), "restaurants");
+        java.util.regex.Matcher riderMatcher = java.util.regex.Pattern
+                .compile("\\\"riders\\\":\\[\\{\\\"id\\\":\\\"([^\\\"]+)\\\",\\\"token\\\":\\\"([^\\\"]+)").matcher(response.body());
+        assertTrue(riderMatcher.find(), response.body());
+        String riderId = riderMatcher.group(1);
+        String order = post("/api/orders", "{\"restaurant_id\":\"" + restaurant[0]
+                + "\",\"total\":500,\"delivery_lat\":12.98,\"delivery_lng\":77.60}",
+                customer[1], UUID.randomUUID().toString()).body();
+        String orderId = orderId(order);
+        jdbc.update("UPDATE orders SET assigned_rider_id=? WHERE id=?", UUID.fromString(riderId), UUID.fromString(orderId));
+        jdbc.update("UPDATE actors SET latitude=12.97,longitude=77.59,last_seen_at=now()-interval '2 minutes' WHERE id=?", UUID.fromString(riderId));
+        HttpResponse<String> answer = post("/api/support/ask", "{\"order_id\":\"" + orderId
+                + "\",\"question\":\"Where is my order?\"}", customer[1], null);
+        assertEquals(200, answer.statusCode(), answer.body());
+        assertTrue(answer.body().contains("location_stale"), answer.body());
+        assertTrue(answer.body().contains("stale"), answer.body());
     }
 
     @Test
