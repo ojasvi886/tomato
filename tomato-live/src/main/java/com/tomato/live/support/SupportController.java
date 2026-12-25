@@ -30,7 +30,10 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 public class SupportController {
     private final FoodOrderRepository orders;
     private final JdbcTemplate jdbc;
-    public SupportController(FoodOrderRepository orders, JdbcTemplate jdbc) { this.orders = orders; this.jdbc = jdbc; }
+    private final OpenRouterSupportService openRouter;
+    public SupportController(FoodOrderRepository orders, JdbcTemplate jdbc, OpenRouterSupportService openRouter) {
+        this.orders = orders; this.jdbc = jdbc; this.openRouter = openRouter;
+    }
 
     @PostMapping("/ask")
     @Operation(summary = "Ask about an order", description = "Customer-scoped status/location and delay answers use order "
@@ -91,6 +94,13 @@ public class SupportController {
             }
         } else {
             answer = "I can help with order status, rider location, or a delay. Please ask one of those questions.";
+        }
+        var modelAnswer = openRouter.answer(request.question(), facts);
+        if (modelAnswer.isPresent()) {
+            answer = modelAnswer.get();
+            tools.clear();
+            String selected = delay ? "get_delay_evidence" : locationQuestion ? "get_latest_rider_location" : "get_order_status";
+            tools.add(selected);
         }
         tools.forEach(tool -> org.slf4j.LoggerFactory.getLogger(SupportController.class).info("support_tool={} order_id={}", tool, order.getId()));
         return new SupportResponse(answer, tools, facts);
