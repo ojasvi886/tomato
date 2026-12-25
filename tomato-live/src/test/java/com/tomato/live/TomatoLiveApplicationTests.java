@@ -21,11 +21,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.containers.GenericContainer;
 
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.eval-actors-enabled=true",
-        "rate-limit.enabled=false",
+        "rate-limit.support-per-minute=2",
+        "rate-limit.eval-per-minute=100",
+        "tracking.heartbeat-ms=100",
         "app.security.jwt-secret=integration-test-jwt-secret-32-bytes-minimum",
         "app.payment.webhook-secret=integration-test-payment-secret"
 })
@@ -35,12 +38,16 @@ class TomatoLiveApplicationTests {
 
     @Container
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    @Container
+    static final GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("spring.data.redis.host", redis::getHost);
+        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
     }
 
     @LocalServerPort
@@ -193,6 +200,60 @@ class TomatoLiveApplicationTests {
                     .readLine();
         }
         assertTrue(firstChunk.contains("event:snapshot"), firstChunk);
+    }
+
+    @Test
+    void trackingReplaysPersistedEventsAfterLastEventId() throws Exception {
+        Actors actors = createActors();
+        String orderId = orderId(createOrder(actors, 850));
+        Long eventId = jdbc.queryForObject("INSERT INTO order_events(order_id,event_type,payload) "
+                + "VALUES (?, 'status', '{\"status\":\"READY\"}'::jsonb) RETURNING id", Long.class, UUID.fromString(orderId));
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/orders/" + orderId + "/track"))
+                .timeout(java.time.Duration.ofSeconds(5))
+                .header("Authorization", "Bearer " + actors.customerToken())
+                .header("Last-Event-ID", "0").GET().build();
+        HttpResponse<java.io.InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            assertEquals(200, response.statusCode());
+            String line;
+            boolean replayed = false;
+            while ((line = reader.readLine()) != null) {
+                if (line.equals("id:" + eventId)) { replayed = true; break; }
+            }
+            assertTrue(replayed, "persisted event was not replayed");
+        }
+    }
+
+    @Test
+    void trackingSendsHeartbeatComments() throws Exception {
+        Actors actors = createActors();
+        String orderId = orderId(createOrder(actors, 850));
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/orders/" + orderId + "/track"))
+                .timeout(java.time.Duration.ofSeconds(5))
+                .header("Authorization", "Bearer " + actors.customerToken()).GET().build();
+        HttpResponse<java.io.InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            assertEquals(200, response.statusCode());
+            String line;
+            boolean heartbeat = false;
+            while ((line = reader.readLine()) != null) {
+                if (line.equals(":heartbeat")) { heartbeat = true; break; }
+            }
+            assertTrue(heartbeat, "SSE heartbeat was not emitted");
+        }
+    }
+
+    @Test
+    void supportRateLimitReturnsStandard429WithRetryAfter() throws Exception {
+        Actors actors = createActors();
+        String orderId = orderId(createOrder(actors, 850));
+        String body = "{\"order_id\":\"" + orderId + "\",\"question\":\"Where is my order?\"}";
+        assertEquals(200, post("/api/support/ask", body, actors.customerToken(), null).statusCode());
+        assertEquals(200, post("/api/support/ask", body, actors.customerToken(), null).statusCode());
+        HttpResponse<String> limited = post("/api/support/ask", body, actors.customerToken(), null);
+        assertEquals(429, limited.statusCode(), limited.body());
+        assertTrue(limited.headers().firstValue("Retry-After").isPresent());
+        assertTrue(limited.body().contains("RATE_LIMITED"), limited.body());
     }
 
     private Actors createActors() throws Exception {

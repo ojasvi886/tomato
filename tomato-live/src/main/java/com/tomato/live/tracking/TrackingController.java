@@ -16,7 +16,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RestController
 public class TrackingController {
     private final TrackingService tracking;
-    public TrackingController(TrackingService tracking) { this.tracking = tracking; }
+    private final long heartbeatMs;
+    public TrackingController(TrackingService tracking,
+            @org.springframework.beans.factory.annotation.Value("${tracking.heartbeat-ms:15000}") long heartbeatMs) {
+        this.tracking = tracking;
+        this.heartbeatMs = heartbeatMs;
+    }
 
     @GetMapping(path="/api/orders/{id}/track", produces=MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter track(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt,
@@ -44,7 +49,7 @@ public class TrackingController {
                         emitter.send(SseEmitter.event().id(Long.toString(event.id())).name(event.type()).data(event.payload()));
                         last[0] = event.id();
                     }
-                    if (System.currentTimeMillis() - heartbeatAt > 15000) {
+                    if (System.currentTimeMillis() - heartbeatAt > heartbeatMs) {
                         emitter.send(SseEmitter.event().comment("heartbeat"));
                         heartbeatAt = System.currentTimeMillis();
                     }
