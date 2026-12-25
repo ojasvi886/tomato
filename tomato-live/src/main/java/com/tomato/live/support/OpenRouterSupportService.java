@@ -15,6 +15,7 @@ import org.springframework.web.client.RestClient;
 /** Optional, bounded model layer. It receives only facts already fetched for the authorized order. */
 @Service
 public class OpenRouterSupportService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OpenRouterSupportService.class);
     private static final List<Map<String, Object>> TOOLS = List.of(
             tool("get_order_status", "Read current order and payment status"),
             tool("get_latest_rider_location", "Read latest rider location and freshness"),
@@ -48,7 +49,10 @@ public class OpenRouterSupportService {
             JsonNode call = first.at("/choices/0/message/tool_calls/0");
             String name = call.path("function").path("name").asText();
             if (!List.of("get_order_status", "get_latest_rider_location", "get_delay_evidence").contains(name)
-                    || call.isMissingNode()) return Optional.empty();
+                    || call.isMissingNode()) {
+                log.warn("OpenRouter support returned no allowed tool call");
+                return Optional.empty();
+            }
             Map<String, Object> toolResult = switch (name) {
                 case "get_order_status" -> Map.of("status", facts.getOrDefault("status", "unknown"), "payment_status", facts.getOrDefault("payment_status", "unknown"));
                 case "get_latest_rider_location" -> Map.of("status", facts.getOrDefault("status", "unknown"),
@@ -62,8 +66,13 @@ public class OpenRouterSupportService {
                             Map.of("role", "assistant", "content", "", "tool_calls", List.of(call)),
                             Map.of("role", "tool", "tool_call_id", call.path("id").asText(), "content", mapper.writeValueAsString(toolResult))));
             String answer = post(response).at("/choices/0/message/content").asText("").trim();
-            return answer.isBlank() ? Optional.empty() : Optional.of(new SupportAnswer(answer, name));
-        } catch (Exception ignored) {
+            if (answer.isBlank()) {
+                log.warn("OpenRouter support returned an empty answer");
+                return Optional.empty();
+            }
+            return Optional.of(new SupportAnswer(answer, name));
+        } catch (Exception exception) {
+            log.warn("OpenRouter support request failed: {}", exception.getClass().getSimpleName());
             return Optional.empty();
         }
     }

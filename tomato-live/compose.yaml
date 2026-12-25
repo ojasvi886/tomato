@@ -11,6 +11,10 @@ services:
       REDIS_PORT: 6379
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in tomato-live/.env}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET in tomato-live/.env}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-google/gemma-4-26b-a4b-it:free}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_TIMEOUT: ${OPENROUTER_TIMEOUT:-PT8S}
       EVAL_ACTORS_ENABLED: ${EVAL_ACTORS_ENABLED:-false}
       DISPATCH_WORKER_ENABLED: "false"
     ports:
