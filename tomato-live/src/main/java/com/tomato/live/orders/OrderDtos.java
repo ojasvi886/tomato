@@ -21,7 +21,7 @@ public final class OrderDtos {
             @Positive long total,
             @JsonProperty("delivery_lat") @DecimalMin("-90.0") @DecimalMax("90.0") Double deliveryLat,
             @JsonProperty("delivery_lng") @DecimalMin("-180.0") @DecimalMax("180.0") Double deliveryLng,
-            @Valid @Size(max = 100) List<OrderItemRequest> items) {
+            @Size(max = 100) List<@Valid OrderItemRequest> items) {
     }
 
     public record OrderItemRequest(@NotBlank @Size(max=200) String name, @Positive int quantity,

@@ -4,7 +4,11 @@ import com.tomato.live.orders.FoodOrder;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
+import jakarta.annotation.PreDestroy;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -21,6 +25,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 public class TrackingController {
     private final TrackingService tracking;
     private final long heartbeatMs;
+    private final ExecutorService trackingExecutor = Executors.newCachedThreadPool();
     public TrackingController(TrackingService tracking,
             @org.springframework.beans.factory.annotation.Value("${tracking.heartbeat-ms:15000}") long heartbeatMs) {
         this.tracking = tracking;
@@ -37,12 +42,18 @@ public class TrackingController {
         long cursor = parseCursor(lastEventId);
         SseEmitter emitter = new SseEmitter(30L * 60 * 1000);
         AtomicBoolean connected = new AtomicBoolean(true);
-        emitter.onCompletion(() -> connected.set(false));
-        emitter.onTimeout(() -> {
+        AtomicReference<Future<?>> streamTask = new AtomicReference<>();
+        Runnable stopStream = () -> {
             connected.set(false);
+            Future<?> task = streamTask.get();
+            if (task != null) task.cancel(true);
+        };
+        emitter.onCompletion(stopStream);
+        emitter.onTimeout(() -> {
+            stopStream.run();
             emitter.complete();
         });
-        emitter.onError(error -> connected.set(false));
+        emitter.onError(error -> stopStream.run());
         try {
             var snapshot = new java.util.LinkedHashMap<String, Object>();
             snapshot.put("order_id", id);
@@ -51,9 +62,14 @@ public class TrackingController {
             long eta = tracking.etaSeconds(order);
             if (eta >= 0) { snapshot.put("eta_seconds", eta); snapshot.put("eta_estimated", true); }
             emitter.send(SseEmitter.event().name("snapshot").data(snapshot));
-        } catch (Exception e) { emitter.completeWithError(e); return emitter; }
+        } catch (Exception e) {
+            connected.set(false);
+            // A client can disconnect while the initial snapshot is being written.
+            // The response may already be unusable, so do not re-dispatch this as an API error.
+            return emitter;
+        }
         final long[] last = {cursor};
-        CompletableFuture.runAsync(() -> {
+        streamTask.set(trackingExecutor.submit(() -> {
             try {
                 long heartbeatAt = System.currentTimeMillis();
                 while (connected.get() && !Thread.currentThread().isInterrupted()) {
@@ -70,12 +86,18 @@ public class TrackingController {
                 }
             } catch (Exception e) {
                 connected.set(false);
-                emitter.complete();
+                // send() fails when the client closes its stream. Completing a broken
+                // response raises another exception and incorrectly reaches API advice.
             } finally {
                 connected.set(false);
             }
-        });
+        }));
         return emitter;
+    }
+
+    @PreDestroy
+    void stopTrackingStreams() {
+        trackingExecutor.shutdownNow();
     }
     private long parseCursor(String value) {
         try { return value == null ? 0 : Math.max(0, Long.parseLong(value)); }

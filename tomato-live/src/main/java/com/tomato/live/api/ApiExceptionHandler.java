@@ -14,6 +14,7 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -71,6 +72,13 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleInvalidPathValue(MethodArgumentTypeMismatchException exception) {
         return response(HttpStatus.BAD_REQUEST, "INVALID_PARAMETER",
                 "Parameter has an invalid format: " + exception.getName());
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleDisconnectedAsyncRequest(AsyncRequestNotUsableException exception) {
+        // Streaming clients commonly disconnect between events. The response is already
+        // unusable, so there is no error body to write and no server failure to report.
+        log.debug("Async response closed by client: {}", exception.getMessage());
     }
 
     @ExceptionHandler(Exception.class)
