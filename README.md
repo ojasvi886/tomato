@@ -18,7 +18,7 @@ Never commit `.env`, private keys, real JWT secrets, or webhook signing secrets.
 
 ## Deployment target
 
-Target: OCI Always Free VM in India (Mumbai or Hyderabad home region), if free capacity is available. Remaining deployment work is to provision the VM, configure an HTTPS reverse proxy and firewall, run API and separate dispatch worker plus PostgreSQL/Redis, and verify the public URL. Provision only resources marked **Always Free** and do not upgrade to paid. A temporary payment-card verification hold may occur during Oracle signup. No public URL is configured or claimed yet.
+Target: Google Cloud Compute Engine Linux VM, accessed directly by its external IP over HTTP; no domain name is required. Compose publishes the API on port 8080, so create a GCP VPC firewall rule allowing inbound TCP 8080 to the VM. Then use `http://VM_EXTERNAL_IP:8080/docs` for the API docs and `http://VM_EXTERNAL_IP:8080` for API requests. Restrict SSH to trusted source addresses and do not expose PostgreSQL or Redis. This direct setup does not provide HTTPS, so traffic including bearer tokens is unencrypted; use it only where that tradeoff is acceptable. Compose sets memory limits and `restart: unless-stopped` for API, worker, PostgreSQL, and Redis. The VM disk and PostgreSQL data still need a backup plan.
 
 ## Environment variables
 

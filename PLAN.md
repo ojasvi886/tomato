@@ -2,7 +2,7 @@
 
 ## Project status
 
-The local backend implementation is complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. OCI provisioning, deployment, and checks against a public URL are deferred.
+The local backend implementation is complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. Google Cloud Compute Engine provisioning, deployment, and checks against a public URL are deferred.
 
 The implementation is in [`tomato-live/`](tomato-live/). Run instructions and the verification record are in [`README.md`](README.md); design and API contracts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -59,11 +59,11 @@ Historical verification on 2026-12-25: `mvn test` passed 22 tests (8 dispatch-ra
 
 ## Deferred work
 
-Only OCI and public-site work is deferred by this plan:
+Only GCE and public-site work is deferred by this plan:
 
-- Provision an eligible Always Free VM, subject to capacity.
-- Configure HTTPS, firewall rules, persistent PostgreSQL storage, and environment secrets.
-- Deploy the ARM64-compatible API and separate worker.
+- Provision a Google Cloud Compute Engine VM and review its ongoing costs.
+- Configure the GCP firewall for public TCP 8080, persistent PostgreSQL storage, and environment secrets.
+- Deploy the API and separate worker.
 - Check the public URL, `/docs`, webhook flow, dispatch, and SSE from outside the VM.
 
 Do not create paid OCI resources or commit `.env` files, signing secrets, private keys, or evaluator tokens.

@@ -1,5 +1,7 @@
 services:
   api:
+    restart: unless-stopped
+    mem_limit: 2g
     build:
       context: ..
       dockerfile: Dockerfile
@@ -19,7 +21,7 @@ services:
       SERVER_PORT: "8080"
       DISPATCH_WORKER_ENABLED: "false"
     ports:
-      - "127.0.0.1:8080:8080"
+      - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -27,6 +29,8 @@ services:
         condition: service_healthy
 
   dispatch-worker:
+    restart: unless-stopped
+    mem_limit: 1g
     build:
       context: ..
       dockerfile: Dockerfile
@@ -42,6 +46,8 @@ services:
         condition: service_healthy
 
   postgres:
+    restart: unless-stopped
+    mem_limit: 1g
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: tomato_live
@@ -58,6 +64,8 @@ services:
       retries: 10
 
   redis:
+    restart: unless-stopped
+    mem_limit: 512m
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:

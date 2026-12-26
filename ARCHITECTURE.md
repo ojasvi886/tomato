@@ -126,9 +126,9 @@ Support checks customer/order authorization before reading facts. With `OPENROUT
 
 Deployment is the only deferred project scope. The local Compose stack and image build are present; no public OCI deployment or deployed-site verification is claimed.
 
-Deploy a single ARM64-compatible Linux VM in the selected OCI India home region (Mumbai or Hyderabad). Compose services: app/API, worker, PostgreSQL, Redis, and a reverse proxy for HTTPS. Bind databases only to the private Compose network; expose only SSH and HTTPS. Use a persistent Docker volume for PostgreSQL. Configure JWT and webhook secrets as OCI environment/secrets, never repository files. Set `EVAL_ACTORS_ENABLED=true` only on the evaluator deployment if required.
+Deploy a Linux VM on Google Cloud Compute Engine. Compose services: app/API, worker, PostgreSQL, and Redis. The API publishes port 8080 for direct access at `http://<VM_EXTERNAL_IP>:8080`; no domain name is needed. Allow inbound TCP 8080 in the GCP VPC firewall and keep PostgreSQL and Redis private. This direct IP setup uses HTTP and does not encrypt traffic, including bearer tokens. Use a persistent Docker volume for PostgreSQL and configure disk backups. Set JWT and webhook secrets through VM environment configuration, never repository files. Set `EVAL_ACTORS_ENABLED=true` only on the evaluator deployment if required. Compose applies per-container memory limits and `restart: unless-stopped` policies.
 
-Stay on Oracle's Free Tier and create only resources visibly marked **Always Free**; do not upgrade the account, do not create paid trial-credit resources, and do not add paid load balancers, managed databases, or block storage beyond free limits. A card verification hold may occur at signup. VM capacity is not guaranteed. Keep the portable Docker Compose path so a different zero-cost demo path can be used if no free VM is available. Document the live URL and smoke-check HTTPS, `/docs`, webhook, dispatch, and SSE from outside the VM.
+Review current GCP pricing and quotas before provisioning; Compute Engine, persistent disks, and network egress may incur charges. Document the external IP URL and smoke-check `/docs`, webhook, dispatch, and SSE from outside the VM.
 
 ## Key trade-offs
 
@@ -136,4 +136,4 @@ Stay on Oracle's Free Tier and create only resources visibly marked **Always Fre
 - One codebase with separate API and worker processes is small enough for three days but survives worker restarts through durable dispatch jobs.
 - Sequential offers prioritize simple single-winner correctness; batch is deliberately conservative and atomic.
 - ETA is an explicit estimate; support classifies observable delay evidence and never fabricates status.
-- OCI Always Free can host this demo at no compute rent if limits are respected, but capacity, signup verification, and free-tier availability are outside the app's control.
+- GCE pricing, quotas, VM availability, network egress, and disk costs depend on the selected project, region, and configuration.
