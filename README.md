@@ -4,7 +4,7 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-The local implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. OpenAPI documentation is available at `/docs`. OCI provisioning, deployment, and public-site verification are deferred.
+The local implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. OpenAPI documentation is available at `/docs`. Google Cloud Compute Engine provisioning, deployment, and public-site verification are deferred.
 
 ## Stack and local run
 
@@ -70,7 +70,7 @@ To get a short-lived admin token for a local walkthrough, run `python scripts/cr
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Local verification on 2026-12-25: the latest `mvn test` passed 25 tests with no failures or errors (8 dispatch-race tests, 14 application/API tests, and 3 OpenRouter service tests). OpenRouter tests cover status/location/delay tool selection, tool-result grounding, invalid tool output, provider failure, and missing-key fallback. Application tests cover support ownership and stale locations. The Compose stack was recreated and reported health `UP`; a live support request with `OPENROUTER_MODEL=openrouter/free` returned through `get_order_status`. The timed 300-order/100-rider simulator completed in 44.67 seconds: all 300 orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. `SIM_ORDERS` and `SIM_RIDERS` configure the workload; rider heartbeats remain active during dispatch and respect the five-second throttle. OCI deployment and public URL verification remain deferred.
+Local verification on 2026-12-25: the latest `mvn test` passed 25 tests with no failures or errors (8 dispatch-race tests, 14 application/API tests, and 3 OpenRouter service tests). OpenRouter tests cover status/location/delay tool selection, tool-result grounding, invalid tool output, provider failure, and missing-key fallback. Application tests cover support ownership and stale locations. The Compose stack was recreated and reported health `UP`; a live support request with `OPENROUTER_MODEL=openrouter/free` returned through `get_order_status`. The timed 300-order/100-rider simulator completed in 44.67 seconds: all 300 orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. `SIM_ORDERS` and `SIM_RIDERS` configure the workload; rider heartbeats remain active during dispatch and respect the five-second throttle. GCE deployment and public URL verification remain deferred.
 
 ## AI usage log and support implementation
 

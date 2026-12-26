@@ -1,14 +1,14 @@
 # Tomato Live Backend Architecture
 
-This document describes the local implementation and API contract. Current project status is in [PLAN.md](PLAN.md), and local verification results are in [README.md](README.md). OCI deployment and public-site checks are deferred.
+This document describes the local implementation and API contract. Current project status is in [PLAN.md](PLAN.md), and local verification results are in [README.md](README.md). Google Cloud Compute Engine deployment and public-site checks are deferred.
 
 ## Goal and deployment shape
 
-Tomato Live is a backend-only, modular Spring Boot application for authenticated orders and payments, asynchronous dispatch, rider locations, live tracking, grounded support, and the three bonus features. The HTTP API and independent dispatch worker use the same code/image. Locally, Docker Compose runs them as separate containers. The OCI target is one Always Free VM, but it has not been provisioned.
+Tomato Live is a backend-only, modular Spring Boot application for authenticated orders and payments, asynchronous dispatch, rider locations, live tracking, grounded support, and the three bonus features. The HTTP API and independent dispatch worker use the same code/image. Locally and on Google Cloud Compute Engine, Docker Compose runs them as separate containers.
 
 ```mermaid
 flowchart LR
-  C[Customer / Restaurant / Rider / Evaluator] -->|HTTPS REST| API[Spring Boot API]
+  C[Customer / Restaurant / Rider / Evaluator] -->|HTTP REST| API[Spring Boot API]
   C <-->|SSE| API
   API --> DB[(PostgreSQL: source of truth)]
   API --> R[(Redis: GEO, presence, rate limits)]
@@ -27,7 +27,7 @@ flowchart LR
 - Spring Security JWT: customer, restaurant, rider, admin roles
 - Spring MVC SSE for `GET /api/orders/{id}/track`
 - springdoc OpenAPI UI at `/docs`
-- Docker Compose for local and OCI runs; Linux ARM64-compatible images for OCI Ampere
+- Docker Compose for local and Google Cloud Compute Engine runs
 
 Use PostgreSQL as the authority for assignment, capacity, order/payment state, and worker work records. Redis is an index/cache and must be rebuildable. Do not use Kafka or a multi-service architecture in this three-day build.
 
@@ -122,9 +122,9 @@ The current implementation uses Redis fixed one-minute windows keyed by the auth
 
 Support checks customer/order authorization before reading facts. With `OPENROUTER_API_KEY` configured, it calls the OpenAI-compatible OpenRouter chat completions API using `OPENROUTER_MODEL` (default `openrouter/free`). The model can select only `get_order_status`, `get_latest_rider_location`, and `get_delay_evidence`; backend code supplies only facts already fetched for that authorized order. The model cannot query the database or change order state. A concise answer is requested from the tool result. Provider errors, timeouts, invalid tool calls, or missing credentials use the deterministic local response. The default timeout is eight seconds per provider request. `toolsUsed` reports the selected model tool when the model path succeeds and the deterministic helper names on fallback. Tests mock tool calls and provider failure; a local live smoke test has successfully used the free router.
 
-## OCI Always Free deployment and zero-charge guardrails
+## Google Cloud Compute Engine deployment
 
-Deployment is the only deferred project scope. The local Compose stack and image build are present; no public OCI deployment or deployed-site verification is claimed.
+Deployment is the only deferred project scope. The local Compose stack and image build are present; no public GCE deployment or deployed-site verification is claimed.
 
 Deploy a Linux VM on Google Cloud Compute Engine. Compose services: app/API, worker, PostgreSQL, and Redis. The API publishes port 8080 for direct access at `http://<VM_EXTERNAL_IP>:8080`; no domain name is needed. Allow inbound TCP 8080 in the GCP VPC firewall and keep PostgreSQL and Redis private. This direct IP setup uses HTTP and does not encrypt traffic, including bearer tokens. Use a persistent Docker volume for PostgreSQL and configure disk backups. Set JWT and webhook secrets through VM environment configuration, never repository files. Set `EVAL_ACTORS_ENABLED=true` only on the evaluator deployment if required. Compose applies per-container memory limits and `restart: unless-stopped` policies.
 

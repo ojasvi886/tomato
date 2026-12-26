@@ -66,7 +66,7 @@ Only GCE and public-site work is deferred by this plan:
 - Deploy the API and separate worker.
 - Check the public URL, `/docs`, webhook flow, dispatch, and SSE from outside the VM.
 
-Do not create paid OCI resources or commit `.env` files, signing secrets, private keys, or evaluator tokens.
+Do not commit `.env` files, signing secrets, private keys, or evaluator tokens.
 
 ## Evaluation coverage map
 
