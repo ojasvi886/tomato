@@ -1,29 +1,32 @@
 # Tomato Live Backend Architecture
 
-This document describes the local implementation and API contract. Current project status is in [PLAN.md](PLAN.md), and local verification results are in [README.md](README.md). Google Cloud Compute Engine deployment and public-IP checks are deferred.
+This document describes the implementation and API contract. Current project status and verification are in [PLAN.md](PLAN.md) and [README.md](README.md). The GCE demo is deployed at [the live API docs](http://35.207.209.140:8080/docs).
 
 ## Goal and deployment shape
 
-Tomato Live is a backend-only, modular Spring Boot application for authenticated orders and payments, asynchronous dispatch, rider locations, live tracking, grounded support, and the three bonus features. The HTTP API and independent dispatch worker use the same code/image. Locally and on Google Cloud Compute Engine, Docker Compose runs them as separate containers.
+Tomato Live is a backend-only, modular Spring Boot application for authenticated orders and payments, asynchronous dispatch, rider locations, live tracking, grounded support, and the three bonus features. The HTTP API and independent dispatch worker use the same application source and Dockerfile, with separate startup configuration. Docker Compose runs them as separate containers locally and on Google Cloud Compute Engine.
 
 ```mermaid
 flowchart LR
-  C[Customer / Restaurant / Rider / Evaluator] -->|HTTP REST| API[Spring Boot API]
-  C <-->|SSE| API
-  API --> DB[(PostgreSQL: source of truth)]
-  API --> R[(Redis: GEO, presence, rate limits)]
-  API --> O[(Transactional outbox)]
-  O --> W[Dispatch worker process]
-  W --> R
-  W --> DB
-  API -->|reads durable order events| S[Grounded support]
+  C[Customer / Restaurant / Rider / Evaluator] <-->|HTTP REST, SSE| API
+  subgraph API[Spring Boot API process]
+    O[Order and payment modules]
+    L[Rider location and offer APIs]
+    T[Tracking SSE module]
+    S[Grounded support module]
+  end
+  API -->|business state, order events, dispatch job and outbox| DB[(PostgreSQL: source of truth)]
+  API -->|rider GEO writes and rate-limit counters| R[(Redis)]
+  W <-->|polls and claims pending outbox and due dispatch jobs| DB
+  W -->|GEO candidate lookup and rebuild| R
+  W -->|records offers and atomically reserves rider capacity| DB
 ```
 
 ## Stack
 
 - Java 25, Spring Boot, Maven
 - PostgreSQL + Flyway: durable business state and concurrency constraints
-- Redis: rider GEO index, latest ping/presence, and rate-limit counters
+- Redis: rider GEO index, location-ping throttle windows, and rate-limit counters; latest rider coordinates and `last_seen_at` are stored in PostgreSQL
 - Spring Security JWT: customer, restaurant, rider, admin roles
 - Spring MVC SSE for `GET /api/orders/{id}/track`
 - springdoc OpenAPI UI at `/docs`
@@ -43,10 +46,10 @@ The Java packages are under `tomato-live/src/main/java/com/tomato/live/`: `api`,
 - Rider location: latest sampled position and timestamp are stored on the actor row; Redis GEO is the fast candidate index
 - `dispatch_jobs`: order, next eligible time, attempt number, state; durable async queue records
 - `dispatch_offers`: UUID offer id, one or two orders, rider, state, offered/expiry/response times; partial unique indexes prevent duplicate pending offers per order
-- `idempotency_records`: key, actor, request hash, order id/response; unique `(actor_id, key)`
+- `idempotency_records`: key, actor, request hash, and original order id; the response is rebuilt from that order; unique `(actor_id, key)`
 - `payment_events`: provider event id, payload hash, processed timestamp; unique provider event id
 - `outbox_events`: event id/type/aggregate/payload, created/processed timestamps
-- `delivery_batches`: UUID, rider, state; at most two eligible orders, route order and combined capacity reservation
+- `delivery_batches`: UUID, rider, state, and two order references; the rider's `active_load` holds the combined capacity reservation
 - `order_events`: append-only status/location/delay evidence for SSE replay and support answers
 
 Persist money as integer minor units. Use timestamps in UTC. Store evaluator tokens/credentials only as fixtures for that test run; never seed production secrets or commit tokens.
@@ -65,7 +68,7 @@ Keep all test paths and JSON keys exactly as in the brief. Use standard `{id}` p
 | --- | --- |
 | `POST /api/orders` | Customer JWT + `Idempotency-Key`; returns `id`, `status`, `total` and payment instructions/state. |
 | `POST /api/orders/{id}/status` | Restaurant, assigned rider, or admin transition endpoint, according to lifecycle rules; reject illegal state changes. |
-| `POST /api/riders/{id}/location` | Rider JWT matching `{id}`; accepts lat/lng and ping time. |
+| `POST /api/riders/{id}/location` | Rider JWT matching `{id}`; accepts `lat` and `lng`. The server records the ping timestamp. |
 | `POST /api/riders/{id}/offers/{offerId}/accept` | Rider JWT; atomically accept only live offer with capacity. |
 | `GET /api/riders/{id}/offers` | Returns `{ "offers": [{ "offer_id": "…", "order_id": "…", "second_order_id": null }] }`; required evaluator keys `offer_id` and `order_id` are present, and `second_order_id` identifies the second order for a batch offer. |
 | `GET /api/orders/{id}` | Authorized participant/admin read; JSON includes `id`, `status`, `total`. |
@@ -81,14 +84,14 @@ Eval request: `{"riders":n,"restaurants":n,"customers":n,"near":{"lat":x,"lng":y
 
 Allowed normal transitions: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. The payment webhook is the only path from unpaid `PLACED` to `ACCEPTED`; restaurant cannot accept an unpaid order. A customer may cancel their own unpaid placed order; after payment/acceptance only restaurant/admin policy before pickup applies. Never allow cancellation after delivery. Every transition is transactional, authorized, and emits an order event; READY and payment acceptance also write outbox events. Repeating the same authorized completed transition returns success idempotently; other illegal transitions return 409.
 
-Create order, optional item rows, and idempotency row in one transaction. When item rows are supplied their quantity-price sum must match total. Same key + same normalized request returns original order; same key + different normalized request returns 409. Verify webhook HMAC with constant-time comparison and a configured timestamp window. Dedupe by event id before changing state. Invalid signature, stale timestamp, duplicate event, unknown order, and amount mismatch must not accept the order. Set the evaluator-provided webhook secret in deployment environment configuration; never put its value in git.
+Create order, optional item rows, and idempotency row in one transaction. When item rows are supplied their quantity-price sum must match total. Same key + the same request fields returns the original order; same key + different request fields returns 409. Verify webhook HMAC with constant-time comparison and a configured timestamp window. Dedupe by event id before changing state. Invalid signature, stale timestamp, duplicate event, unknown order, and amount mismatch must not accept the order. Set the evaluator-provided webhook secret in deployment environment configuration; never put its value in git.
 
 ## Async dispatch and race safety
 
-When order becomes `READY`, commit `OrderReady` outbox/dispatch job in the same transaction. The worker consumes pending outbox rows with `FOR UPDATE SKIP LOCKED`, ensures the durable dispatch job exists, and marks handled events processed. It then polls/claims due jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, so no in-request dispatch and multiple worker instances can share work safely. Worker operations are idempotent and recover after restart.
+When an order becomes `READY`, the API commits the order transition, an `OrderReady` outbox row, and a durable dispatch job in the same transaction. The worker also consumes pending outbox rows with `FOR UPDATE SKIP LOCKED`; for `OrderReady`, it idempotently inserts the job if it is missing, then marks the event processed. It acknowledges `OrderAccepted` events without creating dispatch work. The worker separately polls and claims due jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, so dispatch never runs inside the HTTP request and multiple worker instances can share work safely. Worker operations are idempotent and recover after restart.
 
 1. Rebuild fresh Redis GEO members from PostgreSQL on worker cycles, remove stale members, query Redis GEO for nearby candidates, filter pings older than 60 seconds and riders without a free capacity slot; recheck candidates against PostgreSQL.
-2. Rank candidates by dispatch score and offer to one rider at a time, for 30 seconds. An unexpired pending offer blocks a duplicate offer to that rider; after expiry, the job can retry with backoff and reconsider riders who are eligible again. Record a no-rider delay reason when no candidate is eligible.
+2. Rank candidates by dispatch score and offer to one rider at a time, for 30 seconds. An unexpired pending offer blocks a duplicate offer to that rider. When an offer expires, the job becomes eligible on the next worker poll and can reconsider riders who are eligible again. If no candidate is eligible, record a no-rider delay reason and apply exponential retry backoff, capped at 60 seconds.
 3. Rider acceptance locks the offer row. It conditionally claims the still-unassigned ready order and increments rider active load only when `active_load + order_count <= capacity`, all in one transaction. Any failed condition rolls back all writes. Expiry marks only offers whose deadline has passed.
 4. On delivery or cancellation, recalculate the rider's active load from their remaining READY and PICKED_UP orders. Unique constraints, row locks, conditional updates, and idempotency make retries safe.
 
@@ -98,7 +101,7 @@ Correctness guarantees: at most one assigned rider per order; no rider can excee
 
 Accept rider pings every five seconds. Validate latitude/longitude, update Redis GEO and rider `last_seen_at`, and persist the latest location to PostgreSQL. Online means last ping is no more than 60 seconds old. The location endpoint updates Redis GEO directly; the worker rebuilds the complete GEO index for recovery every `DISPATCH_GEO_REBUILD_INTERVAL_SECONDS` (60 seconds by default) and removes stale riders during that rebuild. Candidate queries also enforce the 60-second database timestamp cutoff, so stale Redis members cannot be assigned. Return last known position with timestamp, never treat stale location as live.
 
-After assignment, publish rider location/status events to order subscribers. SSE sends a snapshot at connect, then named `status`, `location`, `eta`, and `delay` events, heartbeats, and supports reconnect using event ids. On location ping, recompute ETA from haversine distance and configurable average speed; explicitly label as an estimate. Before assignment, say rider not assigned and omit numeric ETA.
+Lifecycle transitions publish `status` events; after assignment, rider pings publish `location` and `eta` events to order subscribers. Dispatch acceptance itself is reflected in the tracking snapshot and subsequent rider pings. SSE sends a snapshot at connect, then named `status`, `location`, `eta`, and `delay` events, heartbeats, and supports reconnect using event ids. On location ping, recompute ETA from haversine distance and configurable average speed; explicitly label as an estimate. Before assignment, say rider not assigned and omit numeric ETA.
 
 Tracking events are persisted in `order_events` with a monotonically increasing database ID per row. `Last-Event-ID` replays later rows on reconnect. The stream emits a snapshot immediately and polls for new durable events, so a process restart does not discard the replay history. ETA currently uses a conservative 25 km/h estimate and is omitted when rider coordinates are missing or stale.
 
@@ -110,7 +113,7 @@ Implement conservative batching only for two READY orders from the same restaura
 
 ### Surge-aware assignment
 
-Compute a transparent numeric score from distance and rider idle time. When ready orders per online free rider in a configured geo cell exceed a threshold, apply a configurable multiplier to distance and expose pressure and surge activation in dispatch logs. `SURGE_WEIGHT` configures the distance multiplier and `SURGE_PRESSURE_THRESHOLD` controls activation. Do not change customer price; no unverified surge pricing. Stable tie-break by rider UUID makes tests deterministic.
+Compute a transparent numeric score from distance and rider idle time. When ready orders per online free rider in a 0.1-degree latitude/longitude grid cell exceed a threshold, apply a configurable multiplier to distance and expose pressure and surge activation in dispatch logs. `SURGE_WEIGHT` configures the distance multiplier and `SURGE_PRESSURE_THRESHOLD` controls activation. The grid size is fixed in the current implementation. Do not change customer price; no unverified surge pricing. Stable tie-break by rider UUID makes tests deterministic.
 
 ### Rate limiting
 
@@ -124,11 +127,11 @@ Support checks customer/order authorization before reading facts. With `OPENROUT
 
 ## Google Cloud Compute Engine deployment
 
-Deployment is the only deferred project scope. The local Compose stack and image build are present; no public GCE deployment or deployed-site verification is claimed.
+The GCE demo is deployed with the Compose stack. Live checks confirmed the public docs and health endpoint, evaluator actor hook, signed payment flow, batching, rate limiting, and the 300-order/100-rider dispatch simulation. See the exact results in [README.md](README.md). The demo uses plain HTTP on port 8080 and is not intended for real customer traffic.
 
-Deploy a Linux VM on Google Cloud Compute Engine for the hackathon demo. Compose services: app/API, worker, PostgreSQL, and Redis. The API publishes port 8080 for direct access at `http://<VM_EXTERNAL_IP>:8080`; no domain, TLS, or reverse proxy is planned. Allow inbound TCP 8080 in the GCP VPC firewall and keep PostgreSQL and Redis private. This HTTP setup does not encrypt traffic, including bearer tokens, and is intended for demo use rather than real customer traffic. Use a persistent Docker volume for PostgreSQL and configure disk backups. Set JWT and webhook secrets through VM environment configuration, never repository files. Set `EVAL_ACTORS_ENABLED=true` only on the evaluator deployment if required. Compose applies per-container memory limits and `restart: unless-stopped` policies.
+The Compose deployment has four services: API, worker, PostgreSQL, and Redis. The API publishes port 8080 at `http://35.207.209.140:8080`; no domain, TLS, or reverse proxy is configured. The VPC firewall allows inbound TCP 8080 to the tagged VM, while PostgreSQL and Redis remain private. This HTTP setup does not encrypt traffic, including bearer tokens, and is intended for demo use rather than real customer traffic. PostgreSQL data uses a persistent Docker volume; scheduled backups are disabled for this demo. JWT, database, and OpenRouter secrets live in the VM's untracked `.env`. `EVAL_ACTORS_ENABLED=true` is enabled for evaluator testing. Compose applies per-container memory limits and `restart: unless-stopped` policies.
 
-Review current GCP pricing and quotas before provisioning; Compute Engine, persistent disks, and network egress may incur charges. Document the external IP URL and smoke-check `/docs`, webhook, dispatch, and SSE from outside the VM.
+Compute Engine, persistent disks, and network egress may incur charges. A monthly budget alert is configured for the project; it notifies but does not cap spending.
 
 ## Key trade-offs
 

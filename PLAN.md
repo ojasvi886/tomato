@@ -2,7 +2,7 @@
 
 ## Project status
 
-The local backend implementation is complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. Google Cloud Compute Engine provisioning, deployment, and checks against the public IP are deferred.
+The backend implementation and GCE demo deployment are complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. The live API docs are at `http://35.207.209.140:8080/docs`.
 
 The implementation is in [`tomato-live/`](tomato-live/). Run instructions and the verification record are in [`README.md`](README.md); design and API contracts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -53,18 +53,15 @@ The support endpoint combines OpenRouter tool selection with deterministic inten
 
 OpenRouter's `openrouter/free` router is the default and selects a free model compatible with the declared read-only tools. The integration makes one selection request and one grounded response request, with an 8-second timeout per request, and falls back to deterministic local support when the key is absent or the provider response fails validation. Customer/order authorization runs before support facts are read or sent. Compose forwards OpenRouter settings to the API and worker. The mocked test suite covers tool selection, grounded results, invalid output, provider failure, and missing-key fallback. A prior live request successfully selected `get_order_status` and returned a grounded answer. OpenRouter model availability and limits can change; verify them before a judge demo.
 
-## Local verification record
+## Verification record
 
-Latest local verification on 2026-12-26: `mvn test` passed 25 tests (8 dispatch-race, 14 application/API, 3 OpenRouter), with no failures, errors, or skips. Tracking streams now stop their polling tasks on disconnect and during application shutdown. Test contexts close before Testcontainers dependencies, and Maven exits without the prior delayed shutdown. Docker is required for the full suite. Earlier local smoke checks confirmed Compose health, a live OpenRouter free-router support request, and the 300-order/100-rider simulation. GCE deployment and public-IP verification remain deferred.
+Local verification on 2026-12-26: `mvn test` passed 25 tests (8 dispatch-race, 14 application/API, 3 OpenRouter), with no failures, errors, or skips. Docker is required for the full suite.
 
-## Deferred work
+Live GCE verification: `/docs` loaded from the public VM IP, `/actuator/health` returned `UP`, and the evaluator actor hook returned the expected response shape. Signed payment-to-delivery flow passed. The live 300-order/100-rider simulation completed in 24.78 seconds with all orders assigned and delivered, zero duplicate-assignment or capacity violations, and no timeout. Live bonus checks confirmed a two-order batch offer and an order-create rate limit of 30 successful requests followed by HTTP 429 with `Retry-After`.
 
-Only GCE deployment and public-IP demo verification are deferred by this plan. The deployment target is a direct HTTP connection to the VM external IP on port 8080, with no domain, TLS, or reverse proxy; it is for hackathon demonstration and not real customer traffic.
+## Deployment notes
 
-- Provision a Google Cloud Compute Engine VM and review its ongoing costs.
-- Configure the GCP firewall for public TCP 8080, persistent PostgreSQL storage, and environment secrets.
-- Deploy the API and separate worker.
-- Check the public IP, `/docs`, webhook flow, dispatch, and SSE from outside the VM.
+The GCE demo uses direct HTTP to the VM external IP on port 8080, with no domain, TLS, or reverse proxy. It is for hackathon demonstration, not real customer traffic. Keep PostgreSQL and Redis ports private. The VM has a budget alert; alerts do not cap spending. After judging, disable the evaluator actor hook and stop or delete the VM if it is no longer needed.
 
 Do not commit `.env` files, signing secrets, private keys, or evaluator tokens.
 
