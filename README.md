@@ -4,7 +4,7 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-The local implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. OpenAPI documentation is available at `/docs`. Google Cloud Compute Engine provisioning, deployment, and public-site verification are deferred.
+The local implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. OpenAPI documentation is available at `/docs`. Google Cloud Compute Engine provisioning, deployment, and public-IP verification are deferred.
 
 ## Stack and local run
 
@@ -18,7 +18,7 @@ Never commit `.env`, private keys, real JWT secrets, or webhook signing secrets.
 
 ## Deployment target
 
-Target: Google Cloud Compute Engine Linux VM, accessed directly by its external IP over HTTP; no domain name is required. Compose publishes the API on port 8080, so create a GCP VPC firewall rule allowing inbound TCP 8080 to the VM. Then use `http://VM_EXTERNAL_IP:8080/docs` for the API docs and `http://VM_EXTERNAL_IP:8080` for API requests. Restrict SSH to trusted source addresses and do not expose PostgreSQL or Redis. This direct setup does not provide HTTPS, so traffic including bearer tokens is unencrypted; use it only where that tradeoff is acceptable. Compose sets memory limits and `restart: unless-stopped` for API, worker, PostgreSQL, and Redis. The VM disk and PostgreSQL data still need a backup plan.
+Target: a Google Cloud Compute Engine Linux VM for the hackathon demo, accessed directly by its external IP over HTTP. No domain, TLS, or reverse proxy is planned. Compose publishes the API on port 8080, so create a GCP VPC firewall rule allowing inbound TCP 8080 to the VM. Use `http://VM_EXTERNAL_IP:8080/docs` for API docs and `http://VM_EXTERNAL_IP:8080` for API requests. This demo setup does not provide HTTPS, so traffic including bearer tokens is unencrypted; it is intended for demo use, not real customer traffic. Restrict SSH to trusted source addresses and do not expose PostgreSQL or Redis. Compose sets memory limits and `restart: unless-stopped` for API, worker, PostgreSQL, and Redis. The VM disk and PostgreSQL data still need a backup plan.
 
 ## Environment variables
 
@@ -70,7 +70,7 @@ To get a short-lived admin token for a local walkthrough, run `python scripts/cr
 
 No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, create disposable actor tokens using `POST /api/eval/actors`.
 
-Local verification on 2026-12-25: the latest `mvn test` passed 25 tests with no failures or errors (8 dispatch-race tests, 14 application/API tests, and 3 OpenRouter service tests). OpenRouter tests cover status/location/delay tool selection, tool-result grounding, invalid tool output, provider failure, and missing-key fallback. Application tests cover support ownership and stale locations. The Compose stack was recreated and reported health `UP`; a live support request with `OPENROUTER_MODEL=openrouter/free` returned through `get_order_status`. The timed 300-order/100-rider simulator completed in 44.67 seconds: all 300 orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. `SIM_ORDERS` and `SIM_RIDERS` configure the workload; rider heartbeats remain active during dispatch and respect the five-second throttle. GCE deployment and public URL verification remain deferred.
+Full local verification on 2026-12-26: `mvn test` passed all 25 tests (8 dispatch-race tests, 14 application/API tests, and 3 OpenRouter service tests), with no failures, errors, skips, or delayed Surefire shutdown. Coverage includes OpenRouter tool selection/fallback, support ownership, stale rider locations, dispatch races, and SSE behavior. Earlier local verification also confirmed the Compose stack health, a live `openrouter/free` support request, and a 300-order/100-rider simulator run in 44.67 seconds with every order assigned and delivered and no duplicate-assignment or capacity violations. GCE deployment and public-IP verification remain deferred.
 
 ## AI usage log and support implementation
 

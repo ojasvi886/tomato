@@ -2,7 +2,7 @@
 
 ## Project status
 
-The local backend implementation is complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. Google Cloud Compute Engine provisioning, deployment, and checks against a public URL are deferred.
+The local backend implementation is complete against the current project scope. It includes order and payment flows, dispatch, rider locations, tracking, support, and the three planned bonus features. Google Cloud Compute Engine provisioning, deployment, and checks against the public IP are deferred.
 
 The implementation is in [`tomato-live/`](tomato-live/). Run instructions and the verification record are in [`README.md`](README.md); design and API contracts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -51,20 +51,20 @@ The support endpoint combines OpenRouter tool selection with deterministic inten
 - Document setup, configuration, fallback behavior, and AI usage in `README.md` and `.env.example`.
 - Before a judge demo, confirm the free router has eligible tool-capable endpoints and check the provider's current free-tier limits.
 
-Implemented in commits `c3ed8bc`, `7b85099`, and `6e98811`. OpenRouter's `openrouter/free` router is the default and selects a free model compatible with the declared read-only tools. The integration makes one selection request and one grounded response request, with an 8-second timeout per request, and falls back to deterministic local support when the key is absent or the provider response fails validation. Customer/order authorization runs before support facts are read or sent. Compose forwards OpenRouter settings to the API and worker. The full local suite passed 25 tests. A live request first got a provider-pool 429 using a single-provider Gemma free model; after switching to `openrouter/free`, a live request successfully selected `get_order_status` and returned a grounded answer. OpenRouter model availability and limits can change; verify them before a judge demo.
+OpenRouter's `openrouter/free` router is the default and selects a free model compatible with the declared read-only tools. The integration makes one selection request and one grounded response request, with an 8-second timeout per request, and falls back to deterministic local support when the key is absent or the provider response fails validation. Customer/order authorization runs before support facts are read or sent. Compose forwards OpenRouter settings to the API and worker. The mocked test suite covers tool selection, grounded results, invalid output, provider failure, and missing-key fallback. A prior live request successfully selected `get_order_status` and returned a grounded answer. OpenRouter model availability and limits can change; verify them before a judge demo.
 
 ## Local verification record
 
-Historical verification on 2026-12-25: `mvn test` passed 22 tests (8 dispatch-race tests and 14 application/API tests). The latest local verification passed 25 tests, adding 3 mocked OpenRouter tests for all tool choices, grounded tool result handoff, invalid output, provider failure, and missing key fallback. Docker/Testcontainers is required for the full suite. The Compose stack reported health `UP`, and a live OpenRouter free-router support request successfully used `get_order_status`. The timed 300-order/100-rider simulator passed in 44.67 seconds: all orders were assigned and delivered, with zero duplicate-assignment/capacity violations and no timeout. Full Redis GEO recovery rebuilds run once per minute by default; normal rider pings still update GEO immediately. A local one-hour admin JWT helper was verified to issue a token with the `ADMIN` role. GCE deployment and public URL verification remain deferred.
+Latest local verification on 2026-12-26: `mvn test` passed 25 tests (8 dispatch-race, 14 application/API, 3 OpenRouter), with no failures, errors, or skips. Tracking streams now stop their polling tasks on disconnect and during application shutdown. Test contexts close before Testcontainers dependencies, and Maven exits without the prior delayed shutdown. Docker is required for the full suite. Earlier local smoke checks confirmed Compose health, a live OpenRouter free-router support request, and the 300-order/100-rider simulation. GCE deployment and public-IP verification remain deferred.
 
 ## Deferred work
 
-Only GCE and public-site work is deferred by this plan:
+Only GCE deployment and public-IP demo verification are deferred by this plan. The deployment target is a direct HTTP connection to the VM external IP on port 8080, with no domain, TLS, or reverse proxy; it is for hackathon demonstration and not real customer traffic.
 
 - Provision a Google Cloud Compute Engine VM and review its ongoing costs.
 - Configure the GCP firewall for public TCP 8080, persistent PostgreSQL storage, and environment secrets.
 - Deploy the API and separate worker.
-- Check the public URL, `/docs`, webhook flow, dispatch, and SSE from outside the VM.
+- Check the public IP, `/docs`, webhook flow, dispatch, and SSE from outside the VM.
 
 Do not commit `.env` files, signing secrets, private keys, or evaluator tokens.
 

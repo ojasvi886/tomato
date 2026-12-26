@@ -1,6 +1,6 @@
 # Tomato Live Backend Architecture
 
-This document describes the local implementation and API contract. Current project status is in [PLAN.md](PLAN.md), and local verification results are in [README.md](README.md). Google Cloud Compute Engine deployment and public-site checks are deferred.
+This document describes the local implementation and API contract. Current project status is in [PLAN.md](PLAN.md), and local verification results are in [README.md](README.md). Google Cloud Compute Engine deployment and public-IP checks are deferred.
 
 ## Goal and deployment shape
 
@@ -126,7 +126,7 @@ Support checks customer/order authorization before reading facts. With `OPENROUT
 
 Deployment is the only deferred project scope. The local Compose stack and image build are present; no public GCE deployment or deployed-site verification is claimed.
 
-Deploy a Linux VM on Google Cloud Compute Engine. Compose services: app/API, worker, PostgreSQL, and Redis. The API publishes port 8080 for direct access at `http://<VM_EXTERNAL_IP>:8080`; no domain name is needed. Allow inbound TCP 8080 in the GCP VPC firewall and keep PostgreSQL and Redis private. This direct IP setup uses HTTP and does not encrypt traffic, including bearer tokens. Use a persistent Docker volume for PostgreSQL and configure disk backups. Set JWT and webhook secrets through VM environment configuration, never repository files. Set `EVAL_ACTORS_ENABLED=true` only on the evaluator deployment if required. Compose applies per-container memory limits and `restart: unless-stopped` policies.
+Deploy a Linux VM on Google Cloud Compute Engine for the hackathon demo. Compose services: app/API, worker, PostgreSQL, and Redis. The API publishes port 8080 for direct access at `http://<VM_EXTERNAL_IP>:8080`; no domain, TLS, or reverse proxy is planned. Allow inbound TCP 8080 in the GCP VPC firewall and keep PostgreSQL and Redis private. This HTTP setup does not encrypt traffic, including bearer tokens, and is intended for demo use rather than real customer traffic. Use a persistent Docker volume for PostgreSQL and configure disk backups. Set JWT and webhook secrets through VM environment configuration, never repository files. Set `EVAL_ACTORS_ENABLED=true` only on the evaluator deployment if required. Compose applies per-container memory limits and `restart: unless-stopped` policies.
 
 Review current GCP pricing and quotas before provisioning; Compute Engine, persistent disks, and network egress may incur charges. Document the external IP URL and smoke-check `/docs`, webhook, dispatch, and SSE from outside the VM.
 
