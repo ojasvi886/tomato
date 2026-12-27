@@ -1,6 +1,6 @@
 # Tomato Live Backend Architecture
 
-This document describes the implementation and API contract. Current project status and verification are in [PLAN.md](PLAN.md) and [README.md](README.md). The GCE demo is deployed at [the live API docs](http://35.207.209.140:8080/docs).
+This document describes the implementation and API contract. Current project status and verification are in [PLAN.md](PLAN.md) and [README.md](README.md). The live API docs are at [tomato.services](https://tomato.services/swagger-ui/index.html).
 
 ## Goal and deployment shape
 
@@ -127,11 +127,11 @@ Support checks customer/order authorization before reading facts. With `OPENROUT
 
 ## Google Cloud Compute Engine deployment
 
-The GCE demo is deployed with the Compose stack. Live checks confirmed the public docs and health endpoint, evaluator actor hook, signed payment flow, batching, rate limiting, and the 300-order/100-rider dispatch simulation. See the exact results in [README.md](README.md). The demo uses plain HTTP on port 8080 and is not intended for real customer traffic.
+The GCE demo runs the Compose stack plus Caddy installed as a VM system service. Caddy serves `tomato.services` over HTTPS and reverse-proxies to the API on port 8080. The public API docs are at `https://tomato.services/swagger-ui/index.html`; health is at `https://tomato.services/actuator/health`. The direct VM endpoint `http://35.207.209.140:8080` remains available. Live checks confirmed the HTTPS docs and health endpoint, evaluator actor hook, signed payment flow, batching, rate limiting, and the 300-order/100-rider dispatch simulation. See [README.md](README.md) for verification details.
 
-The Compose deployment has four services: API, worker, PostgreSQL, and Redis. The API publishes port 8080 at `http://35.207.209.140:8080`; no domain, TLS, or reverse proxy is configured. The VPC firewall allows inbound TCP 8080 to the tagged VM, while PostgreSQL and Redis remain private. This HTTP setup does not encrypt traffic, including bearer tokens, and is intended for demo use rather than real customer traffic. PostgreSQL data uses a persistent Docker volume; scheduled backups are disabled for this demo. JWT, database, and OpenRouter secrets live in the VM's untracked `.env`. `EVAL_ACTORS_ENABLED=true` is enabled for evaluator testing. Compose applies per-container memory limits and `restart: unless-stopped` policies.
+The Compose deployment has four services: API, worker, PostgreSQL, and Redis. Caddy is managed separately by systemd and is not part of Compose. The VM firewall allows HTTP and HTTPS for certificate issuance and public TLS traffic; PostgreSQL and Redis should remain private. PostgreSQL data uses a persistent Docker volume; scheduled backups are disabled for this demo. JWT, database, and OpenRouter secrets live in the VM's untracked `.env`. `EVAL_ACTORS_ENABLED=true` is enabled for evaluator testing. Compose applies per-container memory limits and `restart: unless-stopped` policies. The Google Cloud VM and its resources may incur charges; Caddy and its automatically managed certificate have no separate fee.
 
-Compute Engine, persistent disks, and network egress may incur charges. A monthly budget alert is configured for the project; it notifies but does not cap spending.
+The project has a monthly budget alert, which notifies but does not cap spending.
 
 ## Key trade-offs
 

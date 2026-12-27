@@ -4,7 +4,7 @@ Backend-only Spring Boot implementation for order lifecycle, payment confirmatio
 
 ## Status
 
-The implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. OpenAPI documentation is available at `/docs`. The app is deployed on Google Cloud Compute Engine at [the live API docs](http://35.207.209.140:8080/docs); its health endpoint is `http://35.207.209.140:8080/actuator/health`.
+The implementation covers order lifecycle and payment, asynchronous dispatch, rider locations, batching, surge-aware assignment, SSE tracking, grounded support, and rate limits. The live API docs are available at [tomato.services](https://tomato.services/swagger-ui/index.html), and the health endpoint is [https://tomato.services/actuator/health](https://tomato.services/actuator/health).
 
 ## Stack and local run
 
@@ -18,7 +18,7 @@ Never commit `.env`, private keys, real JWT secrets, or webhook signing secrets.
 
 ## Deployment target
 
-The hackathon demo runs on a Google Cloud Compute Engine Linux VM at `http://35.207.209.140:8080`. Compose publishes the API on port 8080; PostgreSQL and Redis remain private. This demo uses HTTP without TLS, so traffic including bearer tokens is unencrypted and is not intended for real customer traffic. Restrict SSH to trusted source addresses. Compose sets memory limits and `restart: unless-stopped` for API, worker, PostgreSQL, and Redis. The VM uses persistent PostgreSQL storage without scheduled backups.
+The hackathon demo runs on a Google Cloud Compute Engine Linux VM. Caddy runs on the VM as a reverse proxy, terminates HTTPS for `tomato.services`, and forwards requests to the API on port 8080. Public links should use `https://tomato.services`; the direct VM port is `http://35.207.209.140:8080`. PostgreSQL and Redis are not intended to be publicly exposed. Caddy obtains and renews the TLS certificate automatically. The VM, disk, and network usage may still incur Google Cloud charges; Caddy and the certificate do not add a separate fee. Restrict SSH to trusted source addresses. Compose sets memory limits and `restart: unless-stopped` for API, worker, PostgreSQL, and Redis. The VM uses persistent PostgreSQL storage without scheduled backups.
 
 ## Environment variables
 
@@ -78,7 +78,7 @@ No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, c
 
 Local verification on 2026-12-27: `mvn test` passed all 25 tests (8 dispatch-race tests, 14 application/API tests, and 3 OpenRouter service tests), with no failures, errors, or skips. Coverage includes OpenRouter tool selection/fallback, support ownership, stale rider locations, dispatch races, and SSE behavior. The local Compose stack was stopped after verification; its persistent volumes were left intact.
 
-Live GCE verification: `/docs` loaded through the public VM IP and `/actuator/health` returned `UP`. The evaluator actor hook returned the required actor shapes. Live checks covered role enforcement, validation, idempotency, forged/replayed payment rejection, asynchronous offer acceptance, expired-offer rejection, SSE snapshots and status/location/ETA events, rider exclusion after 65 seconds without a ping, two-order batch offer and acceptance, a 429 rate-limit response, and grounded support answers. The ETA fix was deployed and checked live: a nearby rider produced the 60-second minimum, and a rider about 900 metres away produced 131 seconds.
+Live GCE verification: the HTTPS domain `/swagger-ui/index.html` loaded, and `/actuator/health` returned `UP`. The evaluator actor hook returned the required actor shapes. Live checks covered role enforcement, validation, idempotency, forged/replayed payment rejection, asynchronous offer acceptance, expired-offer rejection, SSE snapshots and status/location/ETA events, rider exclusion after 65 seconds without a ping, two-order batch offer and acceptance, a 429 rate-limit response, and grounded support answers. The ETA fix was deployed and checked live: a nearby rider produced the 60-second minimum, and a rider about 900 metres away produced 131 seconds.
 
 After clearing test data from the VM, the updated simulator passed at 300 orders and 100 riders with concurrency 30: 300 assigned, 300 delivered, zero duplicate-assignment or capacity violations, 10.78 seconds to prepare orders, 65.92 seconds for dispatch and delivery, and 90.88 seconds total. A 200/100 run also passed: 200 assigned and delivered, zero violations, 5.42 seconds setup, 60.44 seconds dispatch/delivery, 74.61 seconds total. These timings are measured against the live demo and can vary with deployment load.
 
