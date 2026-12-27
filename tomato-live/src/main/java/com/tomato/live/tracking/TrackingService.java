@@ -71,7 +71,8 @@ public class TrackingService {
         double lat = ((Number) location[0]).doubleValue();
         double lng = ((Number) location[1]).doubleValue();
         double distance = haversine(lat, lng, order.getDeliveryLatitude(), order.getDeliveryLongitude());
-        return Math.max(60, Math.round(distance / averageSpeedKmh * 3600));
+        double distanceKm = distance / 1000.0;
+        return Math.max(60, Math.round(distanceKm / averageSpeedKmh * 3600));
     }
 
     private double haversine(double a, double b, double c, double d) {
