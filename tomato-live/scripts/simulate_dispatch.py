@@ -11,28 +11,39 @@ import urllib.error
 import urllib.request
 import uuid
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 BASE = os.environ.get("TOMATO_URL", "http://127.0.0.1:8080").rstrip("/")
 SECRET = os.environ.get("WEBHOOK_SECRET")
 LAT, LNG = 12.9716, 77.5946
 ORDER_COUNT = int(os.environ.get("SIM_ORDERS", "200"))
 RIDER_COUNT = int(os.environ.get("SIM_RIDERS", "100"))
+SIM_CONCURRENCY = max(1, int(os.environ.get("SIM_CONCURRENCY", "30")))
 
 
 def request(method, path, body=None, token=None, headers=None):
     data = None if body is None else json.dumps(body, separators=(",", ":")).encode()
-    req = urllib.request.Request(BASE + path, data=data, method=method)
-    req.add_header("Content-Type", "application/json")
-    if token:
-        req.add_header("Authorization", "Bearer " + token)
-    for key, value in (headers or {}).items():
-        req.add_header(key, value)
-    try:
-        with urllib.request.urlopen(req, timeout=15) as response:
-            return json.loads(response.read()) if response.status != 204 else {}
-    except urllib.error.HTTPError as error:
-        raise RuntimeError(f"{method} {path}: HTTP {error.code}: {error.read().decode()}") from error
+    for attempt in range(6):
+        req = urllib.request.Request(BASE + path, data=data, method=method)
+        req.add_header("Content-Type", "application/json")
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        for key, value in (headers or {}).items():
+            req.add_header(key, value)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return json.loads(response.read()) if response.status != 204 else {}
+        except urllib.error.HTTPError as error:
+            if error.code == 429:
+                retry_after = float(error.headers.get("Retry-After", "1"))
+                time.sleep(max(0.1, retry_after))
+                continue
+            raise RuntimeError(f"{method} {path}: HTTP {error.code}: {error.read().decode()}") from error
+        except urllib.error.URLError:
+            if attempt == 5:
+                raise
+            time.sleep(min(8, 0.5 * (2 ** attempt)))
+    raise RuntimeError(f"{method} {path}: retry limit exceeded")
 
 
 def signed_payment(order_id, amount):
@@ -77,8 +88,10 @@ def main():
     heartbeat = threading.Thread(target=keep_riders_online, daemon=True)
     heartbeat.start()
 
-    orders = []
-    for index, customer in enumerate(customers):
+    prepare_started = time.monotonic()
+
+    def prepare_order(index_customer):
+        index, customer = index_customer
         amount = 1000 + index
         created = request("POST", "/api/orders", {
             "restaurant_id": restaurant["id"], "total": amount,
@@ -87,13 +100,25 @@ def main():
         }, customer["token"], {"Idempotency-Key": str(uuid.uuid4())})
         signed_payment(created["id"], amount)
         request("POST", f"/api/orders/{created['id']}/status", {"status": "READY"}, restaurant["token"])
-        orders.append(created["id"])
-        if (index + 1) % 25 == 0 or index + 1 == ORDER_COUNT:
-            print(f"Prepared {index + 1}/{ORDER_COUNT} paid ready orders", flush=True)
+        return index, created["id"]
+
+    orders_by_index = {}
+    with ThreadPoolExecutor(max_workers=min(SIM_CONCURRENCY, ORDER_COUNT)) as pool:
+        futures = [pool.submit(prepare_order, pair) for pair in enumerate(customers)]
+        for future in as_completed(futures):
+            index, order_id = future.result()
+            orders_by_index[index] = order_id
+            completed = len(orders_by_index)
+            if completed % 25 == 0 or completed == ORDER_COUNT:
+                print(f"Prepared {completed}/{ORDER_COUNT} paid ready orders", flush=True)
+    orders = [orders_by_index[index] for index in range(ORDER_COUNT)]
+    prepared_at = time.monotonic()
+    print(f"Order preparation seconds: {prepared_at - prepare_started:.2f}", flush=True)
 
     print(f"Rider heartbeat continues for all {RIDER_COUNT} riders during dispatch", flush=True)
 
     target_orders = set(orders)
+    dispatch_started = time.monotonic()
     delivered, assigned, active_load, violations = set(), set(), {}, 0
     deadline = time.monotonic() + 300
     while len(delivered) < len(orders) and time.monotonic() < deadline:
@@ -101,7 +126,7 @@ def main():
             offers = request("GET", f"/api/riders/{rider['id']}/offers", token=rider["token"])["offers"]
             return rider, offers
 
-        with ThreadPoolExecutor(max_workers=25) as pool:
+        with ThreadPoolExecutor(max_workers=min(SIM_CONCURRENCY, RIDER_COUNT)) as pool:
             rider_offers = list(pool.map(get_offers, riders))
 
         def process_rider(row):
@@ -111,8 +136,8 @@ def main():
                 try:
                     request("POST", f"/api/riders/{rider['id']}/offers/{offer['offer_id']}/accept", {}, rider["token"])
                 except RuntimeError as error:
-                    # Offers expire after 30 seconds. Under a large serial sweep,
-                    # a fetched offer can expire before the accept request lands.
+                    # Offers expire after 30 seconds. An offer can expire between
+                    # polling and acceptance while the simulator is under load.
                     if "HTTP 409" in str(error):
                         continue
                     raise
@@ -130,7 +155,7 @@ def main():
                         rider_delivered.append(order_id)
             return rider_assigned, rider_delivered, rider_violations
 
-        with ThreadPoolExecutor(max_workers=25) as pool:
+        with ThreadPoolExecutor(max_workers=min(SIM_CONCURRENCY, RIDER_COUNT)) as pool:
             results = list(pool.map(process_rider, rider_offers))
         for rider_assigned, rider_delivered, rider_violations in results:
             violations += rider_violations
@@ -141,10 +166,12 @@ def main():
             delivered.update(rider_delivered)
         time.sleep(0.25)
 
+    finished_at = time.monotonic()
     print(json.dumps({"orders_created": len(orders), "orders_assigned": len(assigned),
                       "orders_delivered": len(delivered), "capacity_or_duplicate_violations": violations,
                       "timed_out": len(delivered) != len(target_orders),
-                      "elapsed_seconds": round(time.monotonic() - run_started, 2)}, indent=2))
+                      "elapsed_seconds": round(finished_at - run_started, 2),
+                      "dispatch_and_delivery_seconds": round(finished_at - dispatch_started, 2)}, indent=2))
     if len(delivered) != len(target_orders) or violations:
         stop_heartbeats.set()
         sys.exit(1)

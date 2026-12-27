@@ -21,7 +21,7 @@ The implementation is in [`tomato-live/`](tomato-live/). Run instructions and th
 - Rider location ingestion, Redis GEO candidate index, five-second ping throttling, and a 60-second online cutoff.
 - Durable outbox and dispatch jobs, an independent worker process, sequential expiring offers, retries, capacity reservation, and race-safe acceptance.
 - Conservative same-restaurant batches of up to two orders created within ten minutes of each other, and deterministic surge-aware candidate scoring.
-- Dispatch race tests and `tomato-live/scripts/simulate_dispatch.py` for a 200-order / 100-rider simulation.
+- Dispatch race tests and a configurable `tomato-live/scripts/simulate_dispatch.py` benchmark (defaults: 200 orders and 100 riders).
 
 ### Day 3 — Tracking, support, and rate limits
 
@@ -57,7 +57,9 @@ OpenRouter's `openrouter/free` router is the default and selects a free model co
 
 Local verification on 2026-12-26: `mvn test` passed 25 tests (8 dispatch-race, 14 application/API, 3 OpenRouter), with no failures, errors, or skips. Docker is required for the full suite.
 
-Live GCE verification: `/docs` loaded from the public VM IP, `/actuator/health` returned `UP`, and the evaluator actor hook returned the expected response shape. Signed payment-to-delivery flow passed. The live 300-order/100-rider simulation completed in 24.78 seconds with all orders assigned and delivered, zero duplicate-assignment or capacity violations, and no timeout. Live bonus checks confirmed a two-order batch offer and an order-create rate limit of 30 successful requests followed by HTTP 429 with `Retry-After`.
+Live GCE verification: `/docs` loaded from the public VM IP, `/actuator/health` returned `UP`, and the evaluator actor hook returned the expected response shape. Signed payment-to-delivery flow passed. Live checks covered role enforcement, validation, idempotency, payment signature and replay handling, asynchronous dispatch, late offer rejection, SSE status/location events, 60-second rider offline detection, batching, and rate limiting.
+
+After clearing test data from the VM, the updated 300-order/100-rider simulation passed with concurrency 30: all orders assigned and delivered, zero duplicate-assignment or capacity violations, 10.78 seconds of preparation, 65.92 seconds of dispatch/delivery, and 90.88 seconds total. The 200-order/100-rider run also passed in 74.61 seconds total with zero violations. Results vary with deployment load. The simulator leaves its generated test data in the target database; use a disposable database or clear it before another benchmark.
 
 ## Deployment notes
 
@@ -72,7 +74,7 @@ Do not commit `.env` files, signing secrets, private keys, or evaluator tokens.
 | M1 auth, roles, validation, errors | JWT, role and ownership checks, DTO constraints, error envelope |
 | M2 lifecycle and idempotency | Transactional state transitions and idempotency records |
 | M3 locations and offline riders | Redis GEO, persisted latest location, 60-second cutoff |
-| M4 dispatch and capacity races | Durable worker, row locks, race tests, 200/100 simulator |
+| M4 dispatch and capacity races | Durable worker, row locks, race tests, live 300/100 simulator pass |
 | M5 tracking and ETA | Persisted SSE events, reconnect replay, ETA estimate |
 | M6 payment integrity | Raw-body HMAC, timestamp tolerance, event deduplication |
 | M7 grounded support | Customer-scoped authorization, OpenRouter read-only tools, grounded answers, delay evidence, deterministic fallback, and mocked/live verification |

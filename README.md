@@ -24,6 +24,12 @@ The hackathon demo runs on a Google Cloud Compute Engine Linux VM at `http://35.
 
 `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `JWT_SECRET`, `WEBHOOK_SECRET`, `EVAL_ACTORS_ENABLED`, `DISPATCH_RADIUS_METERS`, `DISPATCH_GEO_REBUILD_INTERVAL_SECONDS`, `RIDER_LOCATION_PING_SECONDS`, `ETA_AVERAGE_SPEED_KMH`, `SURGE_PRESSURE_THRESHOLD`, `SURGE_WEIGHT`, `RATE_LIMIT_*`, and `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`, `OPENROUTER_TIMEOUT`. Rate-limit defaults are 30 order creates, 30 rider locations, 20 support requests, 10 eval requests, and 300 webhooks per minute. Support defaults to OpenRouter's `openrouter/free` router. Keep secrets in the untracked `tomato-live/.env`, never in Git. The deployed evaluator hook uses `EVAL_ACTORS_ENABLED=true` and the brief's signing secret `WEBHOOK_SECRET=whsec_aiopen_r2_test`. The committed `.env.example` uses placeholders and defaults the evaluator hook to disabled. Without an OpenRouter key, or when the provider fails, times out, or returns an invalid tool call, support falls back to deterministic local answers. There is no login route.
 
+## Dispatch simulator
+
+Run `python scripts/simulate_dispatch.py` from `tomato-live/` after starting the stack and setting `WEBHOOK_SECRET` to the API's configured webhook secret. By default it creates 200 orders and 100 riders. Set `SIM_ORDERS`, `SIM_RIDERS`, and `SIM_CONCURRENCY` to change the workload; concurrency defaults to 30. For the hackathon workload, use 300 orders and 100 riders. The script reports setup time separately from dispatch and delivery time, checks assignment/capacity violations, and exits unsuccessfully if orders remain undelivered after five minutes.
+
+The simulator creates actors, orders, payments, and delivery history in the target database and does not delete them. Use a disposable database or clear test data before another benchmark. It retries HTTP 429 responses and transient network failures; use it against a test deployment, not a production system.
+
 ## Required API
 
 `POST /api/orders`, `POST /api/orders/{id}/status`, `POST /api/riders/{id}/location`, `POST /api/riders/{id}/offers/{offerId}/accept`, `GET /api/riders/{id}/offers`, `GET /api/orders/{id}`, `GET /api/orders/{id}/track` (SSE), `POST /api/payments/webhook`, `POST /api/support/ask`, and gated `POST /api/eval/actors`. Keep the required paths and test JSON keys exact. API docs are available at `/docs` and include route descriptions, bearer-auth requirements, request and response schemas, the standard error format, and SSE behavior.
@@ -64,7 +70,7 @@ To get a short-lived admin token for a local walkthrough, run `python scripts/cr
 
 - Mandatory: JWT roles and validation; state machine/idempotency; Redis GEO and 60-second offline rule; async race-safe dispatch and capacity; SSE and ETA; signed idempotent payment; grounded support responses and delay classification.
 - Bonus: batch up to two compatible orders; surge-aware rider scoring; rate limits.
-- Verification: concurrent accept/timeout/capacity tests, a 200-order/100-rider simulation, and contract tests for support and SSE. Testcontainers requires Docker to execute the integration suite.
+- Verification: concurrent accept/timeout/capacity tests, a configurable 200-order/100-rider simulator, and contract tests for support and SSE. Testcontainers requires Docker to execute the integration suite.
 
 ## Test logins and test results
 
@@ -72,7 +78,9 @@ No long-lived test credentials are committed. With `EVAL_ACTORS_ENABLED=true`, c
 
 Local verification on 2026-12-26: `mvn test` passed all 25 tests (8 dispatch-race tests, 14 application/API tests, and 3 OpenRouter service tests), with no failures, errors, or skips. Coverage includes OpenRouter tool selection/fallback, support ownership, stale rider locations, dispatch races, and SSE behavior.
 
-Live GCE verification: `/docs` loaded through the public VM IP, `/actuator/health` returned `UP`, the evaluator actor hook returned the required actor shapes, and signed payment-to-delivery flow passed. The 300-order/100-rider simulator completed in 24.78 seconds with all 300 orders assigned and delivered, zero capacity or duplicate-assignment violations, and no timeout. Live bonus checks also confirmed a two-order batch offer and an order-create rate limit of 30 successful requests followed by HTTP 429 with `Retry-After`.
+Live GCE verification: `/docs` loaded through the public VM IP, `/actuator/health` returned `UP`, the evaluator actor hook returned the required actor shapes, and signed payment-to-delivery flow passed. Live checks covered role enforcement, validation, idempotency, forged/replayed payment rejection, async offer acceptance, expired-offer rejection, SSE snapshots and status/location events, silent-rider exclusion after 65 seconds, two-order batching, and rate limiting.
+
+After clearing test data from the VM, the updated simulator passed at 300 orders and 100 riders with concurrency 30: 300 assigned, 300 delivered, zero duplicate-assignment or capacity violations, 10.78 seconds to prepare orders, 65.92 seconds for dispatch and delivery, and 90.88 seconds total. A 200/100 run also passed: 200 assigned and delivered, zero violations, 5.42 seconds setup, 60.44 seconds dispatch/delivery, 74.61 seconds total. These timings are measured against the live demo and can vary with deployment load.
 
 ## AI usage log and support implementation
 
