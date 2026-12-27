@@ -55,9 +55,9 @@ OpenRouter's `openrouter/free` router is the default and selects a free model co
 
 ## Verification record
 
-Local verification on 2026-12-26: `mvn test` passed 25 tests (8 dispatch-race, 14 application/API, 3 OpenRouter), with no failures, errors, or skips. Docker is required for the full suite.
+Local verification on 2026-12-27: `mvn test` passed 25 tests (8 dispatch-race, 14 application/API, 3 OpenRouter), with no failures, errors, or skips. Docker is required for the full suite.
 
-Live GCE verification: `/docs` loaded from the public VM IP, `/actuator/health` returned `UP`, and the evaluator actor hook returned the expected response shape. Signed payment-to-delivery flow passed. Live checks covered role enforcement, validation, idempotency, payment signature and replay handling, asynchronous dispatch, late offer rejection, SSE status/location events, 60-second rider offline detection, batching, and rate limiting.
+Live GCE verification: `/docs` loaded from the public VM IP, `/actuator/health` returned `UP`, and the evaluator actor hook returned the expected response shape. Signed payment-to-delivery flow passed. Live checks covered role enforcement, validation, idempotency, payment signature and replay handling, asynchronous dispatch, expired-offer rejection, SSE status/location/ETA events, rider exclusion after 65 seconds without a ping, batch offer and acceptance, a 429 rate-limit response, and grounded support answers. ETA was checked at the 60-second minimum and above it (131 seconds for a nearby test route).
 
 After clearing test data from the VM, the updated 300-order/100-rider simulation passed with concurrency 30: all orders assigned and delivered, zero duplicate-assignment or capacity violations, 10.78 seconds of preparation, 65.92 seconds of dispatch/delivery, and 90.88 seconds total. The 200-order/100-rider run also passed in 74.61 seconds total with zero violations. Results vary with deployment load. The simulator leaves its generated test data in the target database; use a disposable database or clear it before another benchmark.
 
